@@ -2,9 +2,11 @@ import { useCallback, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { bridge } from '../io/native';
 import { parseProject, projectFileNotice, serializeProject } from '../io/zhsp';
-import { fromFdx, toFdx } from '../io/fdx';
-import { fromPlainText, toHtml, toMarkdown, toPlainText } from '../io/textscript';
-import { createProject, newElement, sceneHeadings } from '../model/project';
+import { toFdx } from '../io/fdx';
+import { draftName, isDraftFile, keepOwnNumbers, projectFromDraft, readDraftFile } from '../io/draftFile';
+import { toHtml, toMarkdown, toPlainText } from '../io/textscript';
+import { newElement, sceneHeadings } from '../model/project';
+import { isBlank } from '../utils/text';
 import type { ElementType } from '../model/types';
 import { buildCreativePdf } from '../io/creativePdf';
 import { buildPrintPdf } from '../io/printPdf';
@@ -91,18 +93,11 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       // document, recovery draft or the last successfully opened recent entry.
       let project;
       let filePath: string | null = null;
-      if (res.path.toLowerCase().endsWith('.fdx')) {
-        const { elements, title, sceneMeta } = fromFdx(res.content);
-        const p = createProject(res.path.split(/[\\/]/).pop()?.replace(/\.fdx$/i, '') || '导入的剧本');
-        p.elements = elements.length ? elements : [newElement('action', '')];
-        p.sceneMeta = sceneMeta;
-        if (title && Object.values(title).some(Boolean)) Object.assign(p.titlePage, title, { show: true });
-        project = p;
-      } else if (/\.(txt|md)$/i.test(res.path)) {
-        const elements = fromPlainText(res.content);
-        const p = createProject(res.path.split(/[\\/]/).pop()?.replace(/\.(txt|md)$/i, '') || '导入的剧本');
-        p.elements = elements;
-        project = p;
+      let summary = '';
+      if (isDraftFile(res)) {
+        const draft = readDraftFile(res);
+        project = projectFromDraft(draftName(res.path), draft);
+        summary = draft.summary;
       } else {
         project = parseProject(res.content);
         filePath = res.path;
@@ -126,7 +121,7 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       loadProject(project, filePath, relocatedContext || undefined);
       if (!filePath) store.setState({ dirty: true });
       activate.current?.();
-      notify('已打开剧本', 'ok');
+      notify(summary ? `已打开剧本：${summary}` : '已打开剧本', 'ok');
       if (res.openToken) {
         try {
           if (!await bridge.commitOpen(res.openToken, project.name)) notify('剧本已打开，但最近项目记录未能更新。', 'error');
@@ -158,10 +153,12 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
         notify('导入期间已切换剧本，请重新选择要导入的文件。', 'error');
         return false;
       }
-      const isFdx = res.path.toLowerCase().endsWith('.fdx');
-      const fdx = isFdx ? fromFdx(res.content) : null;
-      const elements = fdx ? fdx.elements : fromPlainText(res.content);
-      const importedMeta = fdx?.sceneMeta || [];
+      if (res.openToken) {
+        notify('这是光影写手的工程文件，请从「文件 → 打开…」打开。', 'error');
+        return false;
+      }
+      const draft = readDraftFile(res);
+      const { elements } = draft;
       if (!elements.length) {
         notify('没有识别到内容', 'error');
         return false;
@@ -169,8 +166,8 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       const current = store.getState();
       const hasDraft = !!document.querySelector('[data-project-draft-pending="true"]');
       const choice = await askChoice({
-        title: '导入文本 / FDX',
-        message: `识别到 ${elements.length} 个元素。要怎样放进当前剧本？`,
+        title: '导入 Word / 文本 / FDX',
+        message: `${draft.summary || `识别到 ${elements.length} 个元素`}。要怎样放进当前剧本？`,
         warning: current.dirty || hasDraft ? '当前剧本有未保存的修改。选择「替换整个剧本」会放弃这些修改。' : undefined,
         options: [
           { value: 'append', label: '追加到剧本末尾', tone: 'primary' },
@@ -183,16 +180,15 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       if (choice === 'cancel' || store.getState().documentEpoch !== documentEpoch) return false;
       if (choice === 'append') {
         mutate((p) => {
+          keepOwnNumbers(p, draft);
+          // 当前剧本还没动笔时，不留下前面那个空场次，免得导入的第一场变成第 2 场。
+          if (!p.sceneMeta.length && p.elements.every((element) => isBlank(element.text))) p.elements = [];
           p.elements.push(...elements);
-          p.sceneMeta.push(...importedMeta);
+          p.sceneMeta.push(...draft.sceneMeta);
         });
       } else {
-        const p = createProject(store.getState().project.name);
-        p.elements = elements;
-        p.sceneMeta = importedMeta;
-        if (fdx?.title && Object.values(fdx.title).some(Boolean)) Object.assign(p.titlePage, fdx.title, { show: true });
         beforeReplace.current?.();
-        loadProject(p, null);
+        loadProject(projectFromDraft(store.getState().project.name, draft), null);
         store.setState({ dirty: true });
       }
       activate.current?.();

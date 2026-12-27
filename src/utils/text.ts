@@ -69,12 +69,15 @@ export function cnNum(n: number): string {
 /**
  * 自动编号时，去掉场次标题里手写的序号前缀
  * 「1. 内景 咖啡厅 日」→「内景 咖啡厅 日」
+ * 「1-2 日 内 客厅」是分集场号，不是自动场号的重复，整行保留。
  */
 export function stripSceneNumber(text: string): string {
-  return text.replace(/^\s*\d+\s*[.、．:：-]\s*/, '').replace(/^\s*第\s*[0-9一二三四五六七八九十百]+\s*[场鏡镜]\s*[.、．:：-]?\s*/, '');
+  return text.replace(/^\s*\d+\s*(?:[.、．:：]|-(?!\s*\d))\s*/, '').replace(/^\s*第\s*[0-9一二三四五六七八九十百]+\s*[场鏡镜]\s*[.、．:：-]?\s*/, '');
 }
 
-/** 换行保护：把文本按行拆分（用于纯文本导入） */
-export function toLines(text: string): string[] {
-  return text.replace(/\r\n?/g, '\n').split('\n');
+/** 关掉自动场号时，场号以作者写在标题里的为准：「1-2 日 内 客厅」「第12场 …」「12、…」。 */
+export function writtenSceneNumber(text: string): { number: string; heading: string } {
+  const match = /^\s*(?:场景|场次|场)?\s*(\d+\s*[-－—–]\s*\d+)(?!\d)[\s.、．:：]*/.exec(text) ||
+    /^\s*第\s*([0-9一二三四五六七八九十百]+)\s*场[\s.、．:：-]*/.exec(text) || /^\s*(\d+)\s*[.、．:：]\s*/.exec(text);
+  return match ? { number: match[1].replace(/\s+/g, ''), heading: text.slice(match[0].length) } : { number: '', heading: text };
 }

@@ -10,7 +10,7 @@ import type {
 } from './types';
 import { DEFAULT_INDENT, DEFAULT_REVISIONS, CARD_COLORS } from './elements';
 import { uid } from '../utils/id';
-import { plain, stripSceneNumber } from '../utils/text';
+import { plain, stripSceneNumber, writtenSceneNumber } from '../utils/text';
 import { sceneNumbersFor } from './locks';
 import { plainOf, compactLengthOf } from './textCache';
 
@@ -122,13 +122,15 @@ export function deriveScenes(project: ScriptProject): Scene[] {
     const el = els[startIdx];
     const end = k + 1 < indices.length ? indices[k + 1] : els.length;
     const m = metaByElement.get(el.id);
-    const number = project.settings.autoNumberScenes ? numbers[k] : m?.title || '';
+    const text = plain(el.text).trim();
+    // 关掉自动场号时：场景卡标题优先（原有约定），没填就用作者写在标题里的场号。
+    const own = project.settings.autoNumberScenes ? null : m?.title ? { number: m.title, heading: text } : writtenSceneNumber(text);
     out.push({
       id: m?.id || el.id,
       elementId: el.id,
       index: k,
-      number,
-      heading: stripSceneNumber(plain(el.text).trim()),
+      number: own ? own.number : numbers[k],
+      heading: own ? own.heading : stripSceneNumber(text),
       title: m?.title || '',
       synopsis: m?.synopsis || '',
       location: m?.location,

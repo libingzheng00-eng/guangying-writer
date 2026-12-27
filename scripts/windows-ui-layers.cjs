@@ -21,7 +21,7 @@ module.exports = async function runWindowsUiLayers({ win, run, key, command, men
   const modal = '.modal[role="dialog"][aria-modal="true"]';
   const trigger = '.toolbar [aria-haspopup="menu"]';
   const popup = '[role="menu"][aria-label="文件"]';
-  const fileLabels = ['新建剧本', '打开…', '启动页 / 最近项目', '另存为…', '导入文本 / FDX…', '导出创作版 PDF（原位卡片）…', '导出 A4 纯文本 PDF…',
+  const fileLabels = ['新建剧本', '打开…', '启动页 / 最近项目', '另存为…', '导入 Word / 文本 / FDX…', '导出创作版 PDF（原位卡片）…', '导出 A4 纯文本 PDF…',
     '导出 Final Draft (FDX)…', '导出纯文本…', '导出 Markdown…', '导出网页 HTML…', '标题页…', '锁定场号（拍摄稿）', '锁定页码（拍摄稿）'];
   const settingsButton = `Array.from(document.querySelectorAll('.toolbar__file-actions > button')).find(e=>e.textContent.trim()==='设置')`;
   const q = value => JSON.stringify(value);
@@ -189,7 +189,7 @@ module.exports = async function runWindowsUiLayers({ win, run, key, command, men
     await command('f', ['control']);
     menu('查找…'); await pause(100);
     assert.equal(await run('!!document.querySelector(".find-panel")'), false, 'Production Find command cannot open behind modal');
-    for (const label of ['新建剧本', '打开…', '保存', '另存为…', '导入文本剧本…', '导入 Final Draft (FDX)…',
+    for (const label of ['新建剧本', '打开…', '保存', '另存为…', '导入 Word / 文本剧本…', '导入 Final Draft (FDX)…',
       '导出创作版 PDF（原位卡片）…', '导出 A4 纯文本 PDF…', '导出 FDX…', '导出纯文本…', '导出 Markdown…',
       '标题页…', '显示简介设置…', '故事板卡片', '自由板', '分页预览', '统计报表', '插入场景', '双列对白', '省略 / 恢复']) {
       menu(label); await pause(25);

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { MAX_CONTENT_BYTES, rejectRequest } = require('./security');
+const { decodeText, readWord } = require('./draftFile');
 const LEDGER_NAME = 'file-authorizations-v1.json';
 const MAX_GRANTS = 128;
 
@@ -151,7 +152,9 @@ function createFileAccess({ fileSystem = fs, pathApi = path, platform = process.
     try {
       const current = fileSystem.fstatSync(fd);
       if (!current.isFile() || !unchangedFile(current, selection.stat) || current.size > MAX_CONTENT_BYTES) rejectRequest();
-      const content = fileSystem.readFileSync(fd, 'utf8');
+      const extension = pathApi.extname(selection.requested).toLowerCase();
+      const word = /^\.(?:docx?|wps)$/.test(extension) ? readWord(fileSystem.readFileSync(fd)) : undefined;
+      const content = word ? '' : /^\.(?:txt|md)$/.test(extension) ? decodeText(fileSystem.readFileSync(fd)) : fileSystem.readFileSync(fd, 'utf8');
       if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) rejectRequest();
       const after = inspect(selection.requested);
       if (after.key !== selection.key || !sameDirectory(after.parent, selection.parent) ||
@@ -159,11 +162,11 @@ function createFileAccess({ fileSystem = fs, pathApi = path, platform = process.
       remember(selection);
       // An explicitly opened .zhsp is eligible for ordinary Save. Imports and
       // backup files are read-only selections and cannot grant arbitrary writes.
-      if (grant && pathApi.extname(selection.requested).toLowerCase() === '.zhsp') {
+      if (grant && extension === '.zhsp') {
         try { grantProject(selection, true); }
         catch { /* A readable protected project may still be opened read-only. */ }
       }
-      return { selection, content };
+      return word ? { selection, content, word } : { selection, content };
     } finally { fileSystem.closeSync(fd); }
   }
 

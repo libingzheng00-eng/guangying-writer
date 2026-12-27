@@ -151,8 +151,43 @@ export function replaceClipboardRange(
     const fragment = cleaned[i];
     inserted.push({ id: uid('el'), type: fragment.type, text: fragment.html + (i === cleaned.length - 1 ? after : '') });
   }
+  spliceWritingRange(project, start, ids, inserted);
+  const last = inserted[inserted.length - 1];
+  return { focusId: last.id, caret: prefixLength + cleaned[cleaned.length - 1].length };
+}
+
+/**
+ * 粘贴整段旧稿：认出来的段落各自成段，不和光标所在的段落拼成一行。
+ * 光标前后原有的文字留在自己的段落里；落在空段落时直接用掉这一段。
+ */
+export function replaceWithDraft(
+  project: ScriptProject,
+  ids: readonly string[],
+  before: string,
+  after: string,
+  elements: readonly ScriptElement[],
+): ClipboardFocus | null {
+  const start = project.elements.findIndex(element => element.id === ids[0]);
+  if (!elements.length || start < 0 || new Set(ids).size !== ids.length || ids.some((id, offset) => project.elements[start + offset]?.id !== id)) return null;
+  const current = project.elements[start];
+  const lead = cleanHtml(before).length ? before : '';
+  const tail = cleanHtml(after).length ? after : '';
+  const inserted = lead ? [{ ...current, text: lead }, ...elements] : [{ ...current, type: elements[0].type, text: elements[0].text }, ...elements.slice(1)];
+  if (!lead) {
+    delete inserted[0].dual;
+    delete inserted[0].dualGroup;
+  }
+  const last = inserted[inserted.length - 1];
+  if (tail) inserted.push({ id: uid('el'), type: project.elements[start + ids.length - 1].type, text: tail });
+  spliceWritingRange(project, start, ids, inserted);
+  return { focusId: last.id, caret: cleanHtml(last.text).length };
+}
+
+/** 换掉一段连续的段落，并清掉随之消失的场次的资料和连线。 */
+function spliceWritingRange(project: ScriptProject, start: number, ids: readonly string[], inserted: ScriptElement[]) {
+  const current = project.elements[start];
   const removed = new Set(ids.slice(1));
-  if (current.type === 'scene_heading' && type !== 'scene_heading') removed.add(current.id);
+  if (current.type === 'scene_heading' && inserted[0].type !== 'scene_heading') removed.add(current.id);
   const removedSceneIds = new Set(removed);
   for (const meta of project.sceneMeta) {
     if (removed.has(meta.elementId)) removedSceneIds.add(meta.id);
@@ -165,6 +200,4 @@ export function replaceClipboardRange(
     }
     if (project.boardLinks) project.boardLinks = filterBoardLinksToKeep(project.boardLinks, removedSceneIds);
   }
-  const last = inserted[inserted.length - 1];
-  return { focusId: last.id, caret: prefixLength + cleaned[cleaned.length - 1].length };
 }

@@ -1,4 +1,5 @@
 /** 与 Electron 主进程通信的桥接层（浏览器环境下自动降级） */
+import type { WordParts } from './wordText';
 
 export interface PdfOptions {
   pageSize: { width: number; height: number }; // 微米
@@ -33,6 +34,8 @@ export interface NativeApi {
 export interface NativeOpenResult {
   path: string;
   content: string;
+  /** .docx 的正文和样式 XML；此时 content 为空。 */
+  word?: WordParts;
   openToken?: string;
   /** Main-owned recent record's former location, only after native relocation. */
   previousPath?: string;

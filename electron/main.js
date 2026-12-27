@@ -114,7 +114,7 @@ function buildMenu() {
         { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => send('file:save') },
         { label: '另存为…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('file:saveAs') },
         { type: 'separator' },
-        { label: '导入文本剧本…', click: () => send('file:importText') },
+        { label: '导入 Word / 文本剧本…', click: () => send('file:importText') },
         { label: '导入 Final Draft (FDX)…', click: () => send('file:importFdx') },
         { type: 'separator' },
         { label: '导出创作版 PDF（原位卡片）…', click: () => send('file:exportPdf') },
@@ -260,6 +260,7 @@ async function singleOpen(checkSender, action) {
 function openedResult(read, checkSender, replaceId, previousPath) {
   checkSender();
   const result = { path: read.selection.requested, content: read.content };
+  if (read.word) result.word = read.word;
   if (path.extname(result.path).toLowerCase() === '.zhsp') {
     const openToken = randomUUID();
     pendingOpens.set(openToken, { path: result.path, replaceId, checkSender, expires: Date.now() + 10 * 60 * 1000 });
@@ -274,8 +275,10 @@ async function selectOpen(checkSender, entry) {
     properties: ['openFile'],
     ...(entry ? { title: '重新选择工程文件', defaultPath: entry.path, buttonLabel: '选择并打开' } : {}),
     filters: entry ? [{ name: '光影写手工程', extensions: ['zhsp'] }] : [
-      { name: '剧本文件', extensions: ['zhsp', 'fdx', 'txt', 'md'] },
+      // 旧版 .doc / .wps 也允许选中：读取时会说明怎样另存为 .docx，好过在列表里灰着点不动。
+      { name: '剧本文件', extensions: ['zhsp', 'fdx', 'docx', 'doc', 'wps', 'txt', 'md'] },
       { name: '光影写手工程', extensions: ['zhsp'] },
+      { name: 'Word 文档', extensions: ['docx', 'doc', 'wps'] },
       { name: 'Final Draft', extensions: ['fdx'] },
       { name: '文本', extensions: ['txt', 'md'] },
       { name: '所有文件', extensions: ['*'] },
@@ -289,7 +292,7 @@ async function selectOpen(checkSender, entry) {
     return openedResult(fileAccess.readSelected(file), checkSender, entry?.id, entry?.path);
   } catch (err) {
     if (err?.code === 'ESECURITY') throw err;
-    dialog.showErrorBox('打开失败', '无法安全读取所选文件。请检查文件是否可用，或重新选择。');
+    dialog.showErrorBox('打开失败', err?.code === 'EDRAFT' ? err.message : '无法安全读取所选文件。请检查文件是否可用，或重新选择。');
     return null;
   }
 }

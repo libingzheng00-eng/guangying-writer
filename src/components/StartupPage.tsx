@@ -123,7 +123,7 @@ export function StartupPage({
             </button>
             <button type="button" className="startup__action" disabled={unavailable} onClick={onOpen}>
               <span className="startup__action-icon"><StartupIcon name="folder" /></span>
-              <span><strong>打开工程…</strong><small>选择本地工程文件</small></span>
+              <span><strong>打开工程…</strong><small>工程文件，或 Word、TXT、FDX 旧稿</small></span>
             </button>
           </div>
 

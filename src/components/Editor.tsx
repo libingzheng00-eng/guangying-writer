@@ -16,6 +16,8 @@ import { applySmartDoubleQuotes } from '../utils/smartQuotes';
 import { isBlank, plain, stripSceneNumber, escapeHtml } from '../utils/text';
 import { readWritingSelection } from '../utils/writingSelection';
 import { WRITING_CLIPBOARD_MIME, encodeWritingClipboard, decodeWritingClipboard, replaceClipboardRange, type ClipboardFocus } from '../utils/writingClipboard';
+import { scriptDraftFrom } from '../io/draftText';
+import { pasteScriptDraft } from '../app/pasteDraft';
 import { nextTypeOnEnter, nextTypeOnTab, groupDual, recognizeType, deriveWritingElements, CONTD_SUFFIX } from '../model/flow';
 import { deriveScenes } from '../model/project';
 import { fontStackOf } from '../model/elements';
@@ -703,7 +705,7 @@ export function Editor() {
   );
 
   const handlePaste = useCallback(
-    (_el: ScriptElement, e: React.ClipboardEvent<HTMLDivElement>) => {
+    (el: ScriptElement, e: React.ClipboardEvent<HTMLDivElement>) => {
       intentInputRef.current = null;
       // Paste ends direct-typing recognition even when it replaces a prefix
       // with identical text; later typing must not revive that old session.
@@ -731,10 +733,16 @@ export function Editor() {
       if (!text) return;
       // Clipboard text is literal: `<...>` must not be stripped as HTML.
       // One store transaction, not native DOM undo plus a second input transaction.
-      const value = text.replace(/\r\n?/g, '\n');
-      const id = useStore.getState().replaceWritingRange(selected.ids, selected.before, selected.after, escapeHtml(value).replace(/\n/g, '<br>'));
-      setSuggest(null);
-      if (id) requestFocus(id, selected.start + value.length);
+      const pasteLiteral = () => {
+        const value = text.replace(/\r\n?/g, '\n');
+        const id = useStore.getState().replaceWritingRange(selected.ids, selected.before, selected.after, escapeHtml(value).replace(/\n/g, '<br>'));
+        setSuggest(null);
+        if (id) requestFocus(id, selected.start + value.length);
+      };
+      // 多行文字像剧本时先问作者要不要分段；平时的粘贴、贴进备忘都照旧按字面处理。
+      const draft = el.type === 'note' ? null : scriptDraftFrom(text);
+      if (!draft) { pasteLiteral(); return; }
+      void pasteScriptDraft(draft, selected, pasteLiteral).then(() => setSuggest(null));
     },
     [selectMode, requestFocus, notify],
   );
