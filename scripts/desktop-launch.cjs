@@ -4,12 +4,12 @@
  * Runs only on an ephemeral GitHub-hosted runner. No product file, entry
  * point, dialog, preload, project or browser storage is replaced/seeded.
  *
- * Electron 44.7.0 isolation source evidence (checked before implementing this):
- * https://github.com/electron/electron/blob/v44.7.0/shell/app/electron_main_delegate.cc#L233-L242
+ * Electron 44.13.3 isolation source evidence (re-checked for this version; same code as 44.7.0):
+ * https://github.com/electron/electron/blob/v44.13.3/shell/app/electron_main_delegate.cc#L250-L258
  * PreSandboxStartup maps --user-data-dir to chrome::DIR_USER_DATA before app JS.
- * https://github.com/electron/electron/blob/v44.7.0/shell/browser/api/electron_api_app.cc#L396-L399
- * app.getPath uses PathService (same file L894-L902).
- * https://github.com/electron/electron/blob/v44.7.0/shell/common/electron_paths.cc#L44-L46
+ * https://github.com/electron/electron/blob/v44.13.3/shell/browser/api/electron_api_app.cc#L421-L424
+ * app.getPath uses PathService (same file L949-L958).
+ * https://github.com/electron/electron/blob/v44.13.3/shell/common/electron_paths.cc#L47-L49
  * DIR_SESSION_DATA defaults to DIR_USER_DATA.
  * The runtime checks below also verify both paths, the actual executable, and
  * the original main filename. Inspector/CDP are observation and close controls;
@@ -26,11 +26,11 @@ const { pathToFileURL } = require('node:url');
 const { spawn, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-const verifiedElectronVersion = '44.7.0';
+const verifiedElectronVersion = '44.13.3';
 const isolationSources = [
-  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/app/electron_main_delegate.cc#L233-L242`,
-  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/common/electron_paths.cc#L44-L46`,
-  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/browser/api/electron_api_app.cc#L894-L902`,
+  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/app/electron_main_delegate.cc#L250-L258`,
+  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/common/electron_paths.cc#L47-L49`,
+  `https://github.com/electron/electron/blob/v${verifiedElectronVersion}/shell/browser/api/electron_api_app.cc#L949-L958`,
 ];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sha256 = value => createHash('sha256').update(value).digest('hex');

@@ -2,6 +2,8 @@
 
 本轮基于 PR #13 的 `4bc356c483b355ce005cd396489cef202c0e538d`，使用独立分支评审。源码、CI 结果和安装产物必须绑定同一个提交；本文描述安全边界，不代替当次 CI 的验收结果。现有 alpha.18.12 应用、工程资料与 Release 附件保留，不自动安装、合并或发布。
 
+> **2026-12-27 更新**：Electron 现为 **44.13.3**，依赖审计为 0，见下文「依赖审计」。其余章节的版本号和数字是 alpha.18.13 当时的。
+
 ## 运行时与兼容
 
 Electron 从 31.7.7 升至固定 **44.7.0**。31 已结束支持；44.7.0 是 2026-10-08 的官方稳定版本，计划支持至 2027-03-02，实际期限以上游为准。[版本](https://releases.electronjs.org/release/v44.7.0) · [支持时间表](https://releases.electronjs.org/schedule)
@@ -24,6 +26,17 @@ Electron 从 31.7.7 升至固定 **44.7.0**。31 已结束支持；44.7.0 是 20
 - 已选择的工程保存授权由主进程独立持久化，正常重启可继续保存。旧版自动恢复中的关联路径不自动授予权限；首次保存须在原生对话框确认位置，取消保留工程。工程原子替换、上一版备份和关闭保护继续生效。该机制不宣称防御已能改写 userData 的其他本地进程，也不是跨进程文件锁。
 
 ## 依赖审计
+
+### 2026-12-27
+
+10 月以来新公布的公告影响 10 个包（2 critical / 3 high / 5 moderate），两平台 CI 因此停在审计这一步。受影响的包全部升到已修复的版本，`npm audit` 为 0，`dependency-audit.cjs` 不再保留例外：以后出现新公告会直接失败，应先升级；确实不能升级的，先在这里写明理由，再加例外。
+
+- 随软件交付的只有两项。Electron 44.7.0 → **44.13.3**，Chromium 仍是 152，公告涉及的是网络证书（[GHSA-jr5w-w6x2-84p9](https://github.com/advisories/GHSA-jr5w-w6x2-84p9)）。parse5 8.0.1 → **8.1.1**，连带 entities 9.0.0：旧版遇到连续两个损坏的代理字符会抛错（[GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)），带样式的段落里有这种字符时，整部工程打不开，恢复点也写不进去。
+- 其余是构建和打包工具：Vite 5.4.21 → 6.4.6（5.x 没有修复版本）、esbuild 0.21.5 → 0.25.12，以及 cross-spawn、undici、glob、minimatch、semver、`@electron/asar`。
+- 已对照 44.7.0 与 44.13.3 的源码：`desktop-launch.cjs` 依据的数据目录隔离和 `sendInputEvent` 都没有变化。新增的 `appShim` 是 macOS 实验接口，本软件不使用。
+- Vite 6 把 `server.hot.addChannel` 变成了空操作，`dev-watch-test.cjs` 改用环境传输接口监听热更新，25 项检查不变。
+
+### alpha.18.13（2026-10-08）
 
 升级前 `npm audit` 为 10 个受影响包（5 high / 5 moderate）；本次固定 Electron 44.7.0，显式加入 parse5 8.0.1，source-map-js 由 1.2.1 更新为 1.2.2。旧 Electron 下载链移除；升级后审计为 **2 个受影响包（1 high / 1 moderate）**。这些是包数量，不是漏洞数量，也不是无漏洞承诺。
 

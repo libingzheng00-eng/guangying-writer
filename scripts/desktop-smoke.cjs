@@ -92,7 +92,7 @@ async function main(platform) {
   assert.equal(cleanStatus(), '', 'Packaged QA requires a clean checkout of the final head');
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 10000 }).trim();
   const expectedElectron = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-  assert.equal(expectedElectron, '44.7.0', 'Review this QA runtime contract before changing Electron');
+  assert.equal(expectedElectron, '44.13.3', 'Review this QA runtime contract before changing Electron');
   assert.deepEqual(treeHashes(root), sourceHashes, 'Packaged production resources must match this exact checkout/build');
   const expectedManifest = args[5] && JSON.parse(fs.readFileSync(args[5], 'utf8'));
   const verify = platform === 'win32' ? require('./verify-windows-package.cjs').verifyPackage : (...values) => require('./verify-macos-package.cjs').verifyPackage(...values).files;
