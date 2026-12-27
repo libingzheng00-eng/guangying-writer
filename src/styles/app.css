@@ -347,6 +347,21 @@ textarea {
   background: rgba(88,166,255,.16);
   box-shadow: var(--glow-cyan);
 }
+/* 内容宽度固定、贴着侧栏右缘：收放时整块跟着边缘滑动，不会被挤成窄条重新折行。 */
+.sidebar__clip {
+  flex: 1;
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: flex-end;
+}
+.sidebar__content {
+  flex: 0 0 287px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .sidebar__tabs {
   display: flex;
   border-bottom: 1px solid var(--border);
@@ -494,7 +509,8 @@ textarea {
   flex-direction: column;
   opacity: 0;
 }
-.nav-item:hover .nav-item__ops {
+.nav-item:hover .nav-item__ops,
+.nav-item__ops:focus-within {
   opacity: 1;
 }
 .nav-item__ops button {
@@ -1598,7 +1614,6 @@ textarea {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;

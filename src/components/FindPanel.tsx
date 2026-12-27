@@ -18,8 +18,11 @@ function paintHighlight(name: string, ranges: Range[]): (() => void) | undefined
   return () => { if (registry.get(name) === highlight) registry.delete(name); };
 }
 
-/** Search highlights are browser paint only. Replace is an explicit, single-undo store transaction. */
-export function FindPanel({ request, onClose }: { request: number; onClose: () => void }) {
+/**
+ * Search highlights are browser paint only. Replace is an explicit, single-undo store transaction.
+ * 从别的视图按查找时，面板先出来接住输入；scriptReady 变为 true（正文已换上来）后再给正文上底色。
+ */
+export function FindPanel({ request, scriptReady = true, onClose }: { request: number; scriptReady?: boolean; onClose: () => void }) {
   const elements = useStore(s => s.project.elements);
   const projectId = useStore(s => s.project.id);
   const exporting = useStore(s => s.pdfExportMode);
@@ -38,30 +41,30 @@ export function FindPanel({ request, onClose }: { request: number; onClose: () =
 
   // 全部命中的底色只在结果变化时重画；换到下一处只移动当前这一处，长剧本里连按 Enter 才跟手。
   useEffect(() => {
-    if (exporting) return;
+    if (exporting || !scriptReady) return;
     const nodes = new Map(scriptBlocks().map(node => [node.dataset.id, node]));
     return paintHighlight('script-find', matches.slice(0, 2000).flatMap(match => {
       const node = nodes.get(match.elementId);
       return node ? [makeTextRange(node, match.start, match.end)] : [];
     }));
-  }, [matches, exporting]);
+  }, [matches, exporting, scriptReady]);
   useEffect(() => {
-    if (exporting) return;
+    if (exporting || !scriptReady) return;
     const node = current && scriptBlocks().find(item => item.dataset.id === current.elementId);
     return paintHighlight('script-find-current', node ? [makeTextRange(node, current.start, current.end)] : []);
-  }, [current, exporting]);
+  }, [current, exporting, scriptReady]);
 
   // Scroll the match itself, including a hit in the middle of a long paragraph.
   // While the author is typing in the script, do not steal their focus or scrolling.
   useEffect(() => {
-    if (!current || exporting || !panel.current?.contains(document.activeElement)) return;
+    if (!current || exporting || !scriptReady || !panel.current?.contains(document.activeElement)) return;
     const node = scriptBlocks().find(item => item.dataset.id === current.elementId);
     const editor = document.querySelector<HTMLElement>('.editor');
     if (!node || !editor) return;
     const rect = makeTextRange(node, current.start, current.end).getBoundingClientRect();
     const viewport = editor.getBoundingClientRect();
     editor.scrollTop += rect.top - viewport.top - editor.clientHeight / 2;
-  }, [current, exporting]);
+  }, [current, exporting, scriptReady]);
   const move = (direction: number) => setIndex(matches.length ? (currentIndex + direction + matches.length) % matches.length : 0);
   const close = () => {
     if (current) useStore.getState().requestFocus(current.elementId, current.start);

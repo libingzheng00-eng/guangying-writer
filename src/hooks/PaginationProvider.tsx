@@ -1,6 +1,6 @@
 import React, { createContext, startTransition, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ScriptElement, ScriptProject, ScriptSettings } from '../model/types';
-import { useStore } from '../store/store';
+import { useStore, type ViewMode } from '../store/store';
 import { StaticBlock } from '../components/ScriptBlock';
 import { keepWithNext, canSplit, contdLabelFor, characterForDialogue, deriveWritingElements, CONTD_SUFFIX } from '../model/flow';
 import { PAPER_MM } from '../model/stats';
@@ -276,10 +276,12 @@ interface MeasureRequest {
   decorationOf: (item: Item) => string;
 }
 
-export function PaginationProvider({ children }: { children: React.ReactNode }) {
+/** view 是正在显示的视图；不传就用商店里的。预览按 A4 分页，其余视图按剧本设定的纸张。 */
+export function PaginationProvider({ children, view: shownView }: { children: React.ReactNode; view?: ViewMode }) {
   const project = useStore((s) => s.project);
   const version = useStore((s) => s.version);
-  const view = useStore((s) => s.view);
+  const storeView = useStore((s) => s.view);
+  const view = shownView ?? storeView;
   const setPageCount = useStore((s) => s.setPageCount);
   // 显示译文会让每段变高，分页要跟着重算（预览里即对照版 PDF）。
   const shownTranslation = useStore((s) => s.shownTranslation);

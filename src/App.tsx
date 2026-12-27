@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from './store/store';
 import { PaginationProvider } from './hooks/PaginationProvider';
 import { Editor } from './components/Editor';
@@ -31,6 +31,8 @@ import { readStartupPreference, writeStartupPreference, type StartupPreference }
 import { subscribeWritingContextPersistence } from './app/writingContext';
 import { RevisionWorkspaceDialog } from './components/RevisionWorkspaceDialog';
 import { captureReviewContext, type ReviewContext } from './app/reviewContext';
+import { useShownView } from './hooks/useShownView';
+import { TOAST_LEAVE_MS, toastDuration } from './utils/motion';
 
 export default function App() {
   const view = useStore((s) => s.view);
@@ -39,7 +41,9 @@ export default function App() {
   const appTheme = useStore((s) => s.appTheme);
   // 只订阅窗口标题真正需要的字段；避免每次打字都让整个 App 树重新渲染。
   const projectName = useStore((s) => s.project.name);
+  const exporting = useStore((s) => s.pdfExportMode !== null);
   const [homeOpen, setHomeOpen] = useState(true);
+  const shownView = useShownView(homeOpen);
   const [activated, setActivated] = useState(false);
   const [startupReady, setStartupReady] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -367,9 +371,34 @@ export default function App() {
     return off;
   }, [commands, openDialog, homeOpen, startupReady, showHome, openFromFinder]);
 
+  // 视图没换就不重画：点视图按钮的那一帧只更新顶栏。
+  const { exportPdf } = commands;
+  const workspace = useMemo(() => <>
+    {shownView !== 'character-lines' && shownView !== 'bilingual' ? <Sidebar /> : null}
+    <main className="app-main">
+      {shownView === 'write' ? <Editor /> : null}
+      {shownView === 'cards' ? <CardsView /> : null}
+      {shownView === 'board' ? <BoardView /> : null}
+      {shownView === 'preview' ? <PreviewView onExportPdf={exportPdf} /> : null}
+      {shownView === 'reports' ? <ReportsView /> : null}
+      {shownView === 'bilingual' ? <BilingualView /> : null}
+      {shownView === 'character-lines' ? <CharacterLinesView onLocate={target => useStore.getState().requestCharacterSource(target)} onReturnToWriting={() => useStore.getState().setView('write')} /> : null}
+    </main>
+  </>, [shownView, exportPdf]);
+
+  // 换日间 / 夜间时整个界面一起变，不让几百个按钮各自慢慢变色。
+  const shell = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = shell.current;
+    if (!node) return;
+    node.dataset.still = '';
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { delete node.dataset.still; }); });
+    return () => { cancelAnimationFrame(frame); delete node.dataset.still; };
+  }, [appTheme]);
+
   return (
-    <PaginationProvider>
-      <div className="app-shell" data-theme={appTheme}>
+    <PaginationProvider view={shownView}>
+      <div ref={shell} className="app-shell" data-theme={appTheme} data-exporting={exporting || undefined}>
         <div className="write-bg" aria-hidden style={{ backgroundImage: writeBg }} />
         {homeOpen ? <StartupPage recentItems={recentItems} loading={!startupReady || recentLoading}
           busy={commands.isOpening || recentBusy} error={recentError} warning={startupWarning} preference={preference}
@@ -386,38 +415,30 @@ export default function App() {
           continueLabel={activated ? `继续当前写作 · ${projectName}` : hasRecovery ? `继续上次写作 · ${projectName}` : undefined}
           onContinue={activated || hasRecovery ? activateProject : undefined} /> : <>
         <Toolbar commands={commands} modalOpen={dialog !== null} onOpenHome={showHome} onOpenSettings={() => openDialog('settings')} onOpenTitle={() => openDialog('title')} onOpenReview={() => openDialog('review')} />
-        <div className="app-body">
-          {view !== 'character-lines' && view !== 'bilingual' ? <Sidebar /> : null}
-          <main className="app-main">
-            {view === 'write' ? <Editor /> : null}
-            {view === 'cards' ? <CardsView /> : null}
-            {view === 'board' ? <BoardView /> : null}
-            {view === 'preview' ? <PreviewView onExportPdf={commands.exportPdf} /> : null}
-            {view === 'reports' ? <ReportsView /> : null}
-            {view === 'bilingual' ? <BilingualView /> : null}
-            {view === 'character-lines' ? <CharacterLinesView onLocate={target => useStore.getState().requestCharacterSource(target)} onReturnToWriting={() => useStore.getState().setView('write')} /> : null}
-          </main>
-        </div>
+        <div className="app-body">{workspace}</div>
         <StatusBar />
         </>}
-        {findRequest > 0 && view === 'write' ? <FindPanel request={findRequest} onClose={() => setFindRequest(0)} /> : null}
+        {findRequest > 0 && view === 'write' ? <FindPanel request={findRequest} scriptReady={shownView === 'write'} onClose={() => setFindRequest(0)} /> : null}
         {dialog === 'settings' ? <SettingsDialog onClose={closeDialog} session={modalSession.current!} /> : null}
         {dialog === 'title' ? <TitlePageDialog onClose={closeDialog} session={modalSession.current!} /> : null}
         {dialog === 'review' && reviewContext ? <RevisionWorkspaceDialog onClose={closeDialog} session={modalSession.current!} context={reviewContext} /> : null}
         <ChoiceDialogHost />
-        {toast ? <Toast text={toast.text} kind={toast.kind} ts={toast.ts} /> : null}
+        {toast ? <Toast key={toast.ts} text={toast.text} kind={toast.kind} /> : null}
       </div>
     </PaginationProvider>
   );
 }
 
-function Toast({ text, kind, ts }: { text: string; kind: string; ts: number }) {
-  const [show, setShow] = useState(true);
+/** 停留够读完的时间，再淡出；新提示会换成新的一条，从头计时。 */
+function Toast({ text, kind }: { text: string; kind: string }) {
+  const [phase, setPhase] = useState<'shown' | 'leaving' | 'gone'>('shown');
   useEffect(() => {
-    setShow(true);
-    const t = setTimeout(() => setShow(false), 3200);
-    return () => clearTimeout(t);
-  }, [ts]);
-  if (!show) return null;
-  return <div className={`toast toast--${kind}`}>{text}</div>;
+    setPhase('shown');
+    const duration = toastDuration(text);
+    const leave = setTimeout(() => setPhase('leaving'), duration);
+    const remove = setTimeout(() => setPhase('gone'), duration + TOAST_LEAVE_MS);
+    return () => { clearTimeout(leave); clearTimeout(remove); };
+  }, [text]);
+  if (phase === 'gone') return null;
+  return <div className={`toast toast--${kind}`} data-leaving={phase === 'leaving' || undefined}>{text}</div>;
 }

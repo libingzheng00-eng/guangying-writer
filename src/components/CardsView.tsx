@@ -7,6 +7,7 @@ import type { Scene } from '../model/types';
 import { usePagination } from '../hooks/PaginationProvider';
 import { useSceneList } from '../hooks/useSceneList';
 import { useStableActions } from '../hooks/useStableActions';
+import { useReorderMotion } from '../hooks/useReorderMotion';
 import { safeDisplayColor } from '../utils/displayValues';
 import { SCENE_REVIEW_LABELS } from './SceneReviewFields';
 import { RichNoteField } from './RichNoteField';
@@ -21,6 +22,7 @@ export function CardsView() {
     const state = useStore.getState();
     if (scrollRef.current && state.view === 'cards' && !state.pdfExportMode) scrollRef.current.scrollTop = state.writingContext?.cardsScrollTop || 0;
   }, [documentEpoch]);
+  const settleDropped = useReorderMotion(scrollRef, 'data-scene-id');
   const setView = useStore((s) => s.setView);
   const requestFocus = useStore((s) => s.requestFocus);
   const updateSceneMeta = useStore((s) => s.updateSceneMeta);
@@ -92,7 +94,9 @@ export function CardsView() {
   };
 
   const dropInSection = (actId: string | null, placement?: StoryboardPlacement) => {
-    if (dragRef.current) move(dragRef.current.ids, actId, placement);
+    if (!dragRef.current) return;
+    settleDropped(dragRef.current.ids);
+    move(dragRef.current.ids, actId, placement);
   };
 
   const cardActions = useStableActions<CardActions>({

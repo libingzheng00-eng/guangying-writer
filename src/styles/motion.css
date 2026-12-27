@@ -1,0 +1,64 @@
+/* 动效层：让界面的变化有来处、有去处。
+ * 只动透明度、位移和颜色，不参与排版；稿纸、正文、素材卡的位置和分页一律不碰。
+ * 系统开了「减少动态效果」时整层不生效；导出 PDF 期间也全部停掉，冻结的是最终样子。
+ */
+@media screen {
+  .app-shell { --motion-ease: cubic-bezier(.2, .8, .2, 1); --control-press: #323237; }
+  .app-shell[data-theme='day'] { --control-press: #e4e4ea; }
+
+  /* 选中的底色画在按钮自己的 ::before 上，切换时由 useSlidingHighlight 让它从上一个按钮滑过来。
+     选中的按钮垫在同排其他按钮下面，滑动途中不会盖住别人的字。 */
+  .app-shell[data-theme] :is(.toolbar__views button, .sidebar__tab, .board__subtabs button) { position: relative; z-index: 1; }
+  .app-shell[data-theme] :is(.toolbar .segmented.toolbar__views button.is-active, .sidebar__tab.is-active) { z-index: 0; background: transparent; }
+  .app-shell[data-theme] :is(.toolbar__views button.is-active, .sidebar__tab.is-active)::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 6px; background: var(--accent-soft); transform-origin: 0 50%;
+  }
+
+  /* 按下去要有反应：颜色立刻变深一档，松手再退回来。 */
+  .app-shell[data-theme] :is(.toolbar, .statusbar, .modal, .board__bar, .cards__bar, .preview__bar, .bilingual__bar, .find-panel)
+    :is(.btn, .icon-btn, .doc-title, .segmented button):not(.btn--primary, .is-active, :disabled):active { background: var(--control-press); color: var(--text); }
+  .app-shell[data-theme] :is(.nav-item__main, .menu__item, .writing-context-menu button, .board__menu button, .board__context-menu button, .startup__action):not(:disabled):active { background: var(--control-press); }
+  .app-shell[data-theme] .btn.btn--primary:not(:disabled):active { filter: brightness(.9); }
+
+  .app-shell[data-theme] .toast { pointer-events: none; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* 用 :where 不抬高优先级：已经写了自己过渡的控件（把手、滑块、进度条）照旧。 */
+  :where(.app-shell) :where(button, summary, select, input, textarea) {
+    transition: background-color .12s ease, color .12s ease, border-color .12s ease, box-shadow .12s ease, opacity .12s ease;
+  }
+  :where(.app-shell) :where(button, summary):active { transition-duration: 0s; }
+  /* 视图按钮的字色和底色当场换掉：换视图那一刻主线程最忙，逐帧变色会拖成一块灰印子；滑动的底色走合成线程，不受影响。 */
+  .app-shell :is(.toolbar__views button, .sidebar__tab) { transition: none; }
+
+  /* 新视图从三成深浅开始淡入，第一帧就看得见内容，不会先闪一下空白。 */
+  @keyframes view-in { from { opacity: .3; } }
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(-5px) scale(.98); } }
+  @keyframes rise-in { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 10px); } }
+  @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 6px); } }
+
+  /* 换视图只淡入：位移会带动视图里固定定位的菜单，也会让正在找位置的眼睛跟丢。 */
+  .app-main > *, .startup__inner { animation: view-in .16s ease-out; }
+
+  .app-shell .menu { transform-origin: 100% 0; animation: pop-in .14s var(--motion-ease); }
+  .app-shell :is(.board__dropdown[open] > .board__menu, .board__context-menu, .writing-context-menu) { transform-origin: 50% 0; animation: pop-in .12s var(--motion-ease); }
+  .app-shell .find-panel { animation: pop-in .16s var(--motion-ease); }
+  .app-shell .modal-backdrop { animation: fade-in .14s ease-out; }
+  .app-shell .modal-backdrop > * { animation: rise-in .2s var(--motion-ease); }
+  .app-shell .toast { animation: toast-in .2s var(--motion-ease); }
+  .app-shell .toast[data-leaving] { animation: toast-out .18s ease-in forwards; }
+
+  .app-shell .sidebar__content { animation: fade-in .2s ease-out; transition: opacity .16s ease-out; }
+  .app-shell .sidebar.is-collapsed .sidebar__content { opacity: 0; }
+
+  /* 关掉弹窗、菜单后留下的影子（utils/motion.ts），它自己淡出，里面不再重播任何动画。 */
+  .app-shell .leaving-copy, .app-shell .leaving-copy * { animation: none; transition: none; pointer-events: none; }
+
+  .app-shell[data-still] :is(button, summary, select, input, textarea) { transition: none; }
+}
+
+/* 导出 PDF 时冻结的是屏幕上的真实样式：动画和过渡一律停掉，不会把半路的样子写进文件。 */
+.app-shell[data-exporting] *, .app-shell[data-exporting] *::before, .app-shell[data-exporting] *::after { animation: none !important; transition: none !important; }

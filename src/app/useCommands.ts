@@ -271,13 +271,16 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
         }
         if (restoreView && view === 'write' && exportView !== 'write') {
           const focus = store.getState().focus;
-          requestAnimationFrame(() => {
+          // 写作页在后台准备好才换上来，等它出现再放回原来的滚动位置。
+          const restoreScroll = (attempts: number) => requestAnimationFrame(() => {
             const current = store.getState();
             if (request !== pdfRequest.current || current.documentEpoch !== documentEpoch ||
                 current.view !== 'write' || current.pdfExportMode || current.focus !== focus) return;
             const editor = document.querySelector('.editor');
             if (editor) editor.scrollTop = scrollTop;
+            else if (attempts > 1) restoreScroll(attempts - 1);
           });
+          restoreScroll(120);
         }
       }
     }

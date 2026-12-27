@@ -1,6 +1,7 @@
 import { makeTextRange, offsetOf } from '../utils/dom';
 import { useStore } from '../store/store';
 import { ownsNativeHistory, runEditHistory, type HistoryDirection } from '../utils/editHistory';
+import { leaveCopyOf } from '../utils/motion';
 
 export function createModalSession() {
   const initial = useStore.getState();
@@ -167,6 +168,7 @@ export function containModal(dialog: HTMLElement, backdrop: HTMLElement, close: 
   };
   const compositionStart = () => { composing = true; };
   const compositionEnd = () => { composing = false; };
+  const leaveCopy = leaveCopyOf(backdrop);
   const blockedEvents = ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown', 'beforeinput', 'input', 'change', 'cut', 'copy', 'paste', 'drop', 'dragover'];
   // Move focus before hiding its previous ancestor from accessibility APIs.
   document.addEventListener('focusin', focus, true);
@@ -184,6 +186,7 @@ export function containModal(dialog: HTMLElement, backdrop: HTMLElement, close: 
   });
   observer.observe(document.body, { childList: true, subtree: true });
   return () => {
+    leaveCopy();
     observer.disconnect();
     document.removeEventListener('focusin', focus, true);
     blockedEvents.forEach(type => document.removeEventListener(type, blockOutside, true));
