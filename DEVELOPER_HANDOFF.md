@@ -23,7 +23,7 @@
 | alpha.18.22 | 已合并 main，GitHub 预发布 | 拍摄稿场号 / 页码锁定、备选台词（`model/locks.ts`、`model/altDialogue.ts`、`store/slices/production.ts`） |
 | alpha.18.23 | 已合并 main，GitHub 预发布 | 双语对照视图、显示译文 / 对照版 PDF、翻译技能 `skills/guangying-translate`；启动页标题区；长剧本输入与撤销内存优化（`store/structural.ts`、`model/textCache.ts`） |
 | alpha.18.24 | 已合并 main，GitHub 预发布 | .zhsp 文档图标与文件类型登记、访达双击打开（`main.js` 的 `open-file` / `finder:*`，`assets/zhsp-document*`） |
-| 未定版本号 | 分支 `fix/import-newfile-recovery-20261227`，未合并 | Word / GBK 旧稿导入与粘贴分段（`src/io/draftText.ts`、`wordText.ts`、`electron/draftFile.js`）；新建后直接可写；恢复点写进硬盘后才显示时间（`src/app/recoverySession.ts`、`electron/recoveryFile.js`） |
+| 未定版本号 | 分支 `fix/import-newfile-recovery-20261227`，未合并 | Word / GBK 旧稿导入与粘贴分段（`src/io/draftText.ts`、`wordText.ts`、`electron/draftFile.js`）；新建后直接可写；恢复点写进硬盘后才显示时间，连续打字最长约 10 秒存一次（`src/app/recoverySession.ts`、`electron/recoveryFile.js`） |
 
 ## alpha.18.17 本分支做了什么
 

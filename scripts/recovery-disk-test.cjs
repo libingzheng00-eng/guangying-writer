@@ -102,13 +102,13 @@ async function fileTests() {
 
   const built = await require('esbuild').build({ stdin: { contents: `export {default as App} from './src/App';
     export {useStore} from './src/store/store'; export {createProject} from './src/model/project';
-    export * from './src/app/autosaveStorage'; export {createDiskRecovery} from './src/app/recoverySession';
+    export * from './src/app/autosaveStorage'; export {createDiskRecovery, startRecoverySession} from './src/app/recoverySession';
     export {useRecoveryStatus} from './src/app/recoveryStatus';`, resolveDir: repo, loader: 'ts' },
     bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent', loader: { '.png': 'dataurl', '.css': 'empty' } });
   const filename = path.join(repo, '.recovery-disk-memory.cjs');
   const mod = new Module(filename, module); mod.filename = filename; mod.paths = Module._nodeModulePaths(repo);
   mod._compile(built.outputFiles[0].text, filename);
-  const { App, useStore, createProject, newestRecovery, createRecoveryWriter, recoveryErrorMessage, createDiskRecovery, useRecoveryStatus } = mod.exports;
+  const { App, useStore, createProject, newestRecovery, createRecoveryWriter, recoveryErrorMessage, createDiskRecovery, startRecoverySession, useRecoveryStatus } = mod.exports;
 
   /* ------------------------------ 2. 启动时两份取较新 ------------------------------ */
 
@@ -174,11 +174,11 @@ async function fileTests() {
     time = until; await flushed();
   };
   try {
-    const session = () => {
+    const session = (refresh) => {
       time = 0; timers.clear();
       const writes = [], reports = [];
       const disk = createDiskRecovery(content => { const wait = deferred(); writes.push({ content, at: time, ...wait }); return wait.promise; },
-        { saved: job => reports.push(['saved', job.raw.trim()]), failed: error => reports.push(['failed', error.message]) });
+        { saved: job => reports.push(['saved', job.raw.trim()]), failed: error => reports.push(['failed', error.message]) }, refresh);
       const push = content => disk.push({ raw: content, at: time, epoch: 1, edit: 1 });
       return { disk, writes, reports, push };
     };
@@ -193,12 +193,26 @@ async function fileTests() {
     await advance(1); check('到时间只写最新的一份', s.writes.slice(1).map(item => [item.content, item.at]), [['三', 2000]]);
 
     s = session();
-    s.push('图'.padEnd(2_560_000)); await advance(0); s.writes[0].resolve(); await advance(0);
-    s.push('后'); await advance(9_999); check('带大图的剧本写得稀一些', s.writes.length, 1);
-    await advance(1); check('2.5 MB 隔 10 秒', s.writes[1].at, 10_000);
-    s = session();
-    s.push('图'.padEnd(40_000_000)); await advance(0); s.writes[0].resolve(); await advance(0);
-    s.push('后'); await advance(30_000); check('再大也不超过 30 秒', s.writes[1].at, 30_000);
+    s.push('图'.padEnd(1_280_000)); await advance(0); s.writes[0].resolve(); await advance(0);
+    s.push('后'); await advance(4_999); check('带大图的剧本写得稀一些', s.writes.length, 1);
+    await advance(1); check('1.25 MB 隔 5 秒', s.writes[1].at, 5_000);
+    for (const size of [2_560_000, 40_000_000]) {
+      s = session();
+      s.push('图'.padEnd(size)); await advance(0); s.writes[0].resolve(); await advance(0);
+      s.push('后'); await advance(60_000); check(`${size / 1e6} MB 隔 10 秒，再大也不超过`, s.writes[1].at, 10_000);
+    }
+
+    s = session(job => { if (job.raw === '二') s.push('二，等的时候又写了一段'); });
+    s.push('一'); await advance(0); s.writes[0].resolve(); await advance(0);
+    s.push('二'); await advance(2_000);
+    check('等间隔的时候又写了新的：写进去的是动手那一刻的内容', s.writes.map(item => item.content), ['一', '二，等的时候又写了一段']);
+    s.writes[1].resolve(); await advance(60_000); check('换成新内容不会多写一次', s.writes.length, 2);
+    const refreshed = [];
+    s = session(job => refreshed.push([job.raw, time]));
+    s.push('一'); await advance(0); s.writes[0].resolve(); await advance(1_501);
+    s.push('二'); await advance(499); s.writes[1].resolve(); await advance(1_500);
+    s.push('三'); await advance(500);
+    check('刚交出来的不重做一遍，等了半秒以上的才换', [s.writes.map(item => item.at), refreshed], [[0, 2_000, 4_000], [['三', 4_000]]]);
 
     s = session();
     s.push('一'); await advance(0); s.writes[0].reject(new Error('满了')); await advance(0);
@@ -218,8 +232,52 @@ async function fileTests() {
     s = session();
     s.push('一'); await advance(0); s.push('二'); s.disk.stop(); s.writes[0].resolve(); await advance(60_000);
     check('停用以后不再写，也不再改状态', [s.writes.length, s.reports], [1, []]);
+    // 对作者的承诺：不管剧本多大、一口气写还是写写停停，软件突然退出最多丢约 10 秒。写一次盘算 0.3 秒。
+    const mostLost = async (size, typing) => {
+      time = 0; timers.clear();
+      const script = createProject('合成'); script.elements = [{ id: 'promise-text', type: 'action', text: '0' }, ...[1, 2, 3].map(part => ({ id: `promise-bulk-${part}`, type: 'action', text: '图'.repeat(size / 3) }))];
+      useStore.getState().loadProject(script, null);
+      Object.defineProperty(w, 'localStorage', { configurable: true, value: memory() });
+      const typedAt = []; let onDisk = 0, worst = 0;
+      const stop = startRecoverySession({ origin: { seq: 0, keepDisk: false }, isSaving: () => false, flushContext() {},
+        disk: { write: ({ content }) => new Promise(resolve => { setTimeout(() => { onDisk = Number(JSON.parse(content).project.elements[0].text); resolve(); }, 300); }) } });
+      for (let step = 0; step < 450; step += 1) {
+        await advance(200);
+        if (typedAt[onDisk] !== undefined) worst = Math.max(worst, time - typedAt[onDisk]);
+        if (typing(step)) { typedAt.push(time); useStore.getState().setText('promise-text', String(typedAt.length)); }
+      }
+      stop();
+      return worst;
+    };
+    /** 写几秒、停一秒，长短不一；每次运行都一样。 */
+    const stopAndGo = seed => { let left = 3, writing = true; return () => { if (!left--) { writing = !writing; seed = (seed * 48271) % 2147483647; left = writing ? 5 + seed % 55 : 5; } return writing; }; };
+    for (const [name, size] of [['短剧本', 0], ['带大图的剧本', 3_000_000]]) {
+      const lost = [await mostLost(size, () => true)];
+      for (const seed of [1, 2, 3, 4]) lost.push(await mostLost(size, stopAndGo(seed)));
+      check(`${name}：任何时刻退出都只丢约 10 秒（最多 ${Math.max(...lost) / 1000} 秒）`, lost.every(ms => ms > 0 && ms <= 11_000));
+    }
+
+    // 硬盘坏过一次又好了：图片多的剧本回到只写硬盘，不再每次停笔都让界面停顿。
+    time = 0; timers.clear();
+    const heavy = createProject('合成'); heavy.elements = [{ id: 'heavy-text', type: 'action', text: '一' }, { id: 'heavy-bulk', type: 'action', text: '图'.repeat(1_900_000) }];
+    useStore.getState().loadProject(heavy, null);
+    const kept = memory(), sent = [];
+    Object.defineProperty(w, 'localStorage', { configurable: true, value: kept });
+    const inLocal = () => { const value = kept.values.get(KEY); return value ? JSON.parse(value).project.elements[0].text : null; };
+    const stop = startRecoverySession({ origin: { seq: 0, keepDisk: false }, isSaving: () => false, flushContext() {},
+      disk: { write: ({ content }) => { const wait = deferred(); sent.push({ text: JSON.parse(content).project.elements[0].text, ...wait }); return wait.promise; } } });
+    const write = async text => { useStore.getState().setText('heavy-text', text); await advance(900); return inLocal(); };
+    await advance(900);
+    check('不到 200 万字的剧本照旧两处都写', [sent.length, inLocal()], [1, '一']);
+    sent[0].resolve(); useStore.getState().setText('heavy-bulk', '图'.repeat(2_000_000)); await advance(10_000);
+    check('超过以后只写硬盘', [await write('二'), sent.length], ['一', 2]);
+    sent[1].reject(new Error('满了')); await advance(0);
+    check('硬盘写不进去：马上补上，之后也一直写', [inLocal(), await write('三')], ['二', '三']);
+    await advance(10_000); sent[2].resolve(); await advance(0);
+    check('硬盘好了：回到只写硬盘', [sent[2].text, await write('四')], ['三', '三']);
+    stop();
   } finally { globalThis.setTimeout = real.set; globalThis.clearTimeout = real.clear; performance.now = real.now; }
-  group('写盘：间隔、重试、关窗口');
+  group('写盘：间隔、重试、关窗口，最多丢约 10 秒');
 
   /* ------------------------------ 4. 真实 App ------------------------------ */
 
@@ -312,6 +370,42 @@ async function fileTests() {
   check('localStorage 装不下、硬盘写好了：显示时间，不误报失败', [/^恢复点 \d/.test(status()), disk.toasts], [true, []]);
   await act(async () => useStore.setState({ dirty: false }));
   check('此时关窗口仍要确认', await unload(), true);
+
+  // 图片多的剧本：打字时只写硬盘，免得界面停顿；关窗口时才写 localStorage。硬盘写不进去就马上改写 localStorage。
+  const photos = createProject('图片多'); photos.elements = [{ id: 'photo-text', type: 'action', text: '开头' }];
+  photos.beats = [{ id: 'photo', title: '合成照片', img: `data:image/png;base64,${'A'.repeat(2_100_000)}` }];
+  const local = () => { const value = storage.values.get(KEY); return value ? JSON.parse(value).project.elements[0].text : null; };
+  /** 开一部图片多的剧本，等第一份恢复点交给硬盘。 */
+  const openPhotos = async () => {
+    storage = memory();
+    disk = await mount(storage);
+    await act(async () => { menu('file:new'); state().loadProject(photos, '/synthetic/图片多.zhsp'); }); await pause(950);
+  };
+  await openPhotos();
+  check('图片多：硬盘拿到了，localStorage 这时不写', [disk.writes[0].value.project.elements[0].text, disk.writes[0].value.project.beats.length, local()], ['开头', 1, null]);
+  await act(async () => disk.writes[0].resolve()); await pause();
+  check('图片多：硬盘写好就显示时间', /^恢复点 \d/.test(status()));
+  await act(async () => state().setText('photo-text', '关窗口前'));
+  check('图片多：关窗口时两处都是最后一句', [await unload(), local(), disk.writes[1].value.project.elements[0].text], [true, '关窗口前', '关窗口前']);
+  await act(async () => { disk.writes[1].resolve(); useStore.setState({ dirty: false }); }); await pause();
+  check('图片多：已保存的工程关窗口，不会误报恢复点失败', await unload(), false);
+
+  await openPhotos();
+  await act(async () => disk.writes[0].reject(new Error('恢复点写入失败（EIO）'))); await pause();
+  check('图片多：硬盘写不进去，马上补到 localStorage，并报失败', [local(), status()], ['开头', '恢复点失败']);
+  await act(async () => state().setText('photo-text', '硬盘坏了以后又写')); await pause(950);
+  check('图片多：硬盘没好之前一直写 localStorage', [local(), status()], ['硬盘坏了以后又写', '恢复点失败']);
+
+  // 工程内容不合规，连快照都做不成：两处都没有，必须说失败；前一份晚些写好也不能把失败盖掉。
+  disk = await mount(memory());
+  await act(async () => menu('file:new')); await pause(950);
+  await act(async () => state().mutate(project => { project.sceneMeta = [{ id: 'bad', elementId: 'bad', location: '长'.repeat(501) }]; })); await pause(950);
+  check('做不成恢复点：明确显示失败并提示一次', [status(), disk.writes.length, disk.toasts], ['恢复点失败', 1, ['自动恢复点保存失败，请手动保存或另存为工程文件。']]);
+  await act(async () => disk.writes[0].resolve()); await pause();
+  check('之前那份这时才写好：失败提示还在', status(), '恢复点失败');
+  await act(async () => state().mutate(project => { project.sceneMeta = []; })); await pause(2100);
+  await act(async () => disk.writes[1].resolve()); await pause();
+  check('内容恢复正常后又能写恢复点，没有重复提示', [/^恢复点 \d/.test(status()), disk.toasts.length], [true, 1]);
 
   // 从旧版本升级：第一份就记下接着哪一份写。
   storage = memory({ [KEY]: upgraded });

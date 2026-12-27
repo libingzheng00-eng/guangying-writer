@@ -114,17 +114,18 @@ export function newestRecovery(getStorage: () => StoragePort, disk: { raw: strin
 /** localStorage.setItem replaces a value atomically; a failed write must leave
  * the previous recovery point intact. No second full-image copy for normal saves.
  */
-export function createRecoveryWriter(getStorage: () => StoragePort, onSerialized: (raw: string) => void = () => {}) {
+export function createRecoveryWriter(getStorage: () => StoragePort, onSerialized: (raw: string) => boolean | void = () => {}) {
   // One result only; do not retain a sequence of image-heavy serialized drafts.
   let validatedRaw: string | null = null;
-  return (snapshot: RecoverySnapshot): void => {
+  /** 返回 localStorage 里是不是已经有了这一份。 */
+  return (snapshot: RecoverySnapshot): boolean => {
     // Apply exactly the reader's decision to outgoing snapshots as well. This
     // works on the immutable model without parsing another image-heavy string.
     // Only a successful, validated write may establish the old-raw cache.
     validateSnapshot(snapshot);
     const next = JSON.stringify(snapshot);
-    // 同一份内容也交给硬盘副本；localStorage 写不进去时，硬盘那份仍然有效。
-    onSerialized(next);
+    // 同一份内容也交给硬盘副本；localStorage 写不进去时，硬盘那份仍然有效。返回 true 表示这次只写硬盘。
+    if (onSerialized(next) === true) return false;
     const storage = getStorage();
     const current = storage.getItem(AUTOSAVE_KEY);
     if (current && current !== validatedRaw) {
@@ -142,6 +143,7 @@ export function createRecoveryWriter(getStorage: () => StoragePort, onSerialized
     }
     storage.setItem(AUTOSAVE_KEY, next);
     validatedRaw = next;
+    return true;
   };
 }
 
