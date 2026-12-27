@@ -127,6 +127,7 @@ function harness(platform = 'darwin', initialDisk) {
       if (name === './security') return require('../electron/security');
       if (name === './fileAccess') return require('../electron/fileAccess');
       if (name === './recentProjects') return require('../electron/recentProjects');
+      if (name === './recoveryFile') return require('../electron/recoveryFile');
       if (name === './projectSave') return {
         saveProjectFile(file, content) {
           state.helperCalls.push({ file, content });

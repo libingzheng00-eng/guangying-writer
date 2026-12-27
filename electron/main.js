@@ -6,9 +6,10 @@ const { pathToFileURL } = require('node:url');
 const { renderPdf } = require('./pdf');
 const { saveProjectFile } = require('./projectSave');
 const { dialogFileName } = require('./platform');
-const { senderGuard, secureWindow, savePayload, pdfPayload, rejectRequest } = require('./security');
+const { senderGuard, secureWindow, savePayload, recoveryPayload, pdfPayload, rejectRequest } = require('./security');
 const { createFileAccess } = require('./fileAccess');
 const { createRecentProjects, validId } = require('./recentProjects');
+const { createRecoveryFile } = require('./recoveryFile');
 
 /* ---------------------------- 主进程崩溃兜底 ---------------------------- */
 /* 任何未捕获的同步异常 / 未处理的 Promise 拒绝，默认会让 Electron 直接退出且无提示。
@@ -40,6 +41,7 @@ const fileAccess = createFileAccess({
 
 const recentProjects = createRecentProjects({ fileSystem: fs, pathApi: path,
   userData: () => app.getPath('userData'), fileAccess });
+const recoveryFile = createRecoveryFile({ fileSystem: fs, pathApi: path, userData: () => app.getPath('userData') });
 // One uncommitted open per renderer. A new request, reload, or close invalidates
 // it; the payload contains no renderer-selected path and expires after 10 min.
 const pendingOpens = new Map();
@@ -296,6 +298,9 @@ async function selectOpen(checkSender, entry) {
     return null;
   }
 }
+
+handle('recovery:read', () => recoveryFile.read());
+handle('recovery:write', payload => recoveryFile.write(recoveryPayload(payload)));
 
 handle('dialog:open', async (_payload, checkSender) => singleOpen(checkSender, () => selectOpen(checkSender)));
 

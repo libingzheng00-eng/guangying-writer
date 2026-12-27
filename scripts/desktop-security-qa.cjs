@@ -196,13 +196,14 @@ async function runSecurityChecks({ win, run, until, pause, root, temporary, save
       `window.api.saveProject(${JSON.stringify({ content, path: authorizedPath })})`,
       `window.api.saveProjectAs(${JSON.stringify({ content, name: 'fixture', ext: 'zhsp' })})`,
       `window.api.exportPdf(${JSON.stringify({ mode: 'print', html: '<p>fixture</p>' })})`,
-      `window.api.showInFolder(${JSON.stringify(authorizedPath)})`]) await rejects(expression, 'Foreign webContents ' + expression.split('(')[0], foreignRun);
+      `window.api.showInFolder(${JSON.stringify(authorizedPath)})`,
+      'window.api.readRecovery()', `window.api.writeRecovery(${JSON.stringify({ content })})`]) await rejects(expression, 'Foreign webContents ' + expression.split('(')[0], foreignRun);
     assert.equal(report.dialogs.length, foreignDialogsBefore, 'Foreign IPC cannot open a dialog');
     assert.deepEqual(report.nativeCalls, foreignCallsBefore, 'Foreign IPC must reject before any native stub entry, not because an empty mock choice queue threw');
     assert.equal(fs.readFileSync(authorizedPath, 'utf8'), content);
     assert.equal(fs.existsSync(authorizedPath + '.guangying-backup'), false, 'Rejected foreign save cannot create a backup or touch an authorized project');
     assert.equal(fs.existsSync(deniedPath), false);
-    mark('all seven production preload invoke channels reject a separate real webContents at the exact production URL without side effects');
+    mark('project, export, reveal and recovery preload invoke channels reject a separate real webContents at the exact production URL without side effects');
   } finally { if (!hostile.isDestroyed()) hostile.destroy(); }
 
   const originalUrl = win.webContents.getURL();

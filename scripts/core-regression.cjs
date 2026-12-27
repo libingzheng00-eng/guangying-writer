@@ -21,6 +21,7 @@ const suites = [
   'startup-ui-test.cjs',
   'autosave-path-test.cjs',
   'autosave-recovery-test.cjs',
+  'recovery-disk-test.cjs',
   'project-save-test.cjs',
   'project-save-ipc-test.cjs',
   'electron-security-test.cjs',

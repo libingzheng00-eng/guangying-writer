@@ -29,6 +29,9 @@ export interface NativeApi {
   removeRecent?: (id: string) => Promise<RecentProject[]>;
   onMenu: (cb: (action: string) => void) => () => void;
   getInfo: () => Promise<{ version: string; platform: string }>;
+  /** 恢复点的硬盘副本；write 完成即已写进硬盘。旧版主进程没有这两项。 */
+  readRecovery?: () => Promise<string | null>;
+  writeRecovery?: (payload: { content: string; keepPrevious?: boolean }) => Promise<void>;
 }
 
 export interface NativeOpenResult {
@@ -63,6 +66,12 @@ export function isElectron(): boolean {
 
 export function api(): NativeApi | null {
   return typeof window !== 'undefined' && window.api ? window.api : null;
+}
+
+/** 没有硬盘副本时（浏览器、旧版主进程）返回 null，恢复点仍只写 localStorage。 */
+export function recoveryDisk() {
+  const { readRecovery: read, writeRecovery: write } = api() || {};
+  return read && write ? { read, write } : null;
 }
 
 /** 浏览器降级：用下载的方式保存文件 */
