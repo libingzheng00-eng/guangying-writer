@@ -8,6 +8,7 @@ import { validateCharacterSourceTarget } from '../app/characterNavigation';
 import { useStore } from '../store/store';
 import { runEditHistory } from '../utils/editHistory';
 import { safeDisplayColor } from '../utils/displayValues';
+import { glideScroll } from '../utils/motion';
 
 export interface BlockStyleOptions {
   settings: ScriptSettings;
@@ -274,7 +275,10 @@ function EditableBlockView(props: EditableBlockProps) {
       };
     }
     setCaret(node, focus.caret);
-    node.scrollIntoView({ block: focus.scroll || 'nearest', behavior: focus.scroll === 'start' ? 'smooth' : 'auto' });
+    const editor = focus.scroll === 'start' ? node.closest<HTMLElement>('.editor') : null;
+    // 顶上固定着进度栏，滚动时让开的距离写在段落的 scroll-margin-top 里。
+    if (editor) glideScroll(editor, editor.scrollTop + node.getBoundingClientRect().top - editor.getBoundingClientRect().top - (parseFloat(getComputedStyle(node).scrollMarginTop) || 0));
+    else node.scrollIntoView({ block: focus.scroll || 'nearest', behavior: 'auto' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 

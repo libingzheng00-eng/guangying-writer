@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { searchScript } from '../model/search';
 import { makeTextRange } from '../utils/dom';
 import { ELEMENT_META } from '../model/elements';
+import { glideScroll, leaveCopyOf } from '../utils/motion';
 
 const scriptBlocks = () => Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable'));
 
@@ -37,6 +38,7 @@ export function FindPanel({ request, scriptReady = true, onClose }: { request: n
   const currentIndex = matches.length ? Math.min(index, matches.length - 1) : 0;
   const current = matches[currentIndex];
   useEffect(() => { input.current?.focus(); input.current?.select(); }, [request]);
+  useLayoutEffect(() => leaveCopyOf(panel.current!), []);
   useEffect(() => { setIndex(0); }, [query, caseSensitive, projectId]);
 
   // 全部命中的底色只在结果变化时重画；换到下一处只移动当前这一处，长剧本里连按 Enter 才跟手。
@@ -63,7 +65,10 @@ export function FindPanel({ request, scriptReady = true, onClose }: { request: n
     if (!node || !editor) return;
     const rect = makeTextRange(node, current.start, current.end).getBoundingClientRect();
     const viewport = editor.getBoundingClientRect();
-    editor.scrollTop += rect.top - viewport.top - editor.clientHeight / 2;
+    // 已经在画面中间一带就不动稿纸，只移动高亮；连着找下一处时眼睛不用重新找位置。
+    const offset = rect.top - viewport.top;
+    if (rect.height && offset > editor.clientHeight * .2 && offset < editor.clientHeight * .8) return;
+    glideScroll(editor, editor.scrollTop + offset - editor.clientHeight / 2);
   }, [current, exporting, scriptReady]);
   const move = (direction: number) => setIndex(matches.length ? (currentIndex + direction + matches.length) % matches.length : 0);
   const close = () => {

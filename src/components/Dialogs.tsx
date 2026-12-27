@@ -8,6 +8,7 @@ import { isHexColor } from '../utils/color';
 import { containModal, createModalSession, type ModalSession } from '../app/modalFocus';
 import { ownsNativeHistory } from '../utils/editHistory';
 import { validateProjectSettings } from '../model/projectSettingsValidation';
+import { dissolve } from '../utils/motion';
 
 /** Invalid numeric edits stay in this control, never in a project snapshot.
  * Valid edits keep the existing immediate store/history behavior. */
@@ -416,8 +417,8 @@ export function SettingsDialog({ onClose, session }: DialogProps) {
           <div className="field">
             <label>界面模式</label>
             <div className="segmented appearance-theme-switch" role="group" aria-label="界面模式">
-              <button className={appTheme === 'night' ? 'is-active' : ''} onClick={() => setAppTheme('night')}>夜间</button>
-              <button className={appTheme === 'day' ? 'is-active' : ''} onClick={() => setAppTheme('day')}>日间</button>
+              <button className={appTheme === 'night' ? 'is-active' : ''} onClick={() => dissolve(() => setAppTheme('night'))}>夜间</button>
+              <button className={appTheme === 'day' ? 'is-active' : ''} onClick={() => dissolve(() => setAppTheme('day'))}>日间</button>
             </div>
             <p className="hint">只影响本机外观，不会写入剧本文件。默认正文随主题切换：日间黑色，夜间暖白。</p>
           </div>

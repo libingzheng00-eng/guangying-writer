@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { usePagination } from '../hooks/PaginationProvider';
 import { buildReport, reportCsvCell } from '../model/reports';
 import { normalizeName } from '../model/project';
 import { plain } from '../utils/text';
 import { ELEMENT_META } from '../model/elements';
+import { useContentFade } from '../hooks/useContentFade';
 import '../styles/reports.css';
 
 const percent = (part: number, total: number) => total ? `${(part / total * 100).toFixed(1)}%` : '0%';
@@ -26,6 +27,9 @@ export function ReportsView() {
   const filteredPeople = report.characters.filter(c => c.name.toLowerCase().includes(search.toLowerCase().trim()));
   const peoplePage = Math.min(personPage, Math.max(0, Math.ceil(filteredPeople.length / PAGE_SIZE) - 1));
   const visiblePeople = filteredPeople.slice(peoplePage * PAGE_SIZE, (peoplePage + 1) * PAGE_SIZE);
+  const sceneRows = useRef<HTMLTableSectionElement>(null), peopleRows = useRef<HTMLTableSectionElement>(null);
+  useContentFade(sceneRows, page);
+  useContentFade(peopleRows, `${page}:${peoplePage}`);
   const variants = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const el of project.elements) if (el.type === 'character') {
@@ -76,7 +80,7 @@ export function ReportsView() {
         {report.unscopedWords > 0 && <p className="report-caption">场前文字 {report.unscopedWords} 字计入全文，但不归入任何幕。</p>}
         <p className="report-caption">涉及页数按当前排版去重，不含标题页。同一页可包含多场，各场涉及页数不能相加。</p>
         <Pager label="场景" page={page} total={report.scenes.length} onChange={setScenePage} />
-        <div className="report-table-scroll"><table className="table"><thead><tr><th>场景 · 点击定位</th><th>词字数 / 占全文</th><th>涉及页数</th><th>对白 / 动作</th><th>发言人物</th></tr></thead><tbody>
+        <div className="report-table-scroll"><table className="table"><thead><tr><th>场景 · 点击定位</th><th>词字数 / 占全文</th><th>涉及页数</th><th>对白 / 动作</th><th>发言人物</th></tr></thead><tbody ref={sceneRows}>
           {visibleScenes.map(s => <tr key={s.id}><td><button className="report-link" onClick={() => jump(s.id)}>{s.number || '—'} · {s.heading || '未命名场景'}</button></td>
             <td>{s.words} / {percent(s.words, report.words)}<Meter part={s.words} total={report.words} /></td><td>{s.pages ?? '—'}</td>
             <td>{s.dialogueWords} / {s.actionWords}<small>对白占两者 {percent(s.dialogueWords, s.dialogueWords + s.actionWords)}</small></td><td>{s.characters.join('、') || '—'}</td></tr>)}
@@ -87,7 +91,7 @@ export function ReportsView() {
         <div className="report-block__title"><h3>人物发言分布</h3><span>只识别人物元素，不代表所有在场人物</span></div>
         <p className="report-caption">数字为人物元素出现次数；括号版本合并统计。下方名称可分别修改，沿用原有同步正文及撤销功能。</p>
         <div className="report-controls"><input data-native-edit-history aria-label="筛选人物" placeholder="查找人物…" value={search} onChange={e => { setSearch(e.target.value); setPersonPage(0); }} /><Pager label="人物" page={peoplePage} total={filteredPeople.length} onChange={setPersonPage} /></div>
-        <div className="report-table-scroll"><table className="table report-matrix"><thead><tr><th>人物 · 可改名</th><th>发言场数</th><th>发言次数</th><th>对白字数</th>{visibleScenes.map(s => <th key={s.id}><button className="report-link" title={s.heading} onClick={() => jump(s.id)}>{s.number || '—'}</button></th>)}</tr></thead><tbody>
+        <div className="report-table-scroll"><table className="table report-matrix"><thead><tr><th>人物 · 可改名</th><th>发言场数</th><th>发言次数</th><th>对白字数</th>{visibleScenes.map(s => <th key={s.id}><button className="report-link" title={s.heading} onClick={() => jump(s.id)}>{s.number || '—'}</button></th>)}</tr></thead><tbody ref={peopleRows}>
           {visiblePeople.map(c => <tr key={c.name}><td>{[...(variants.get(c.name) || [c.name])].map(raw => <input key={raw} data-native-edit-history className="character-name-edit" defaultValue={raw} aria-label={`修改人物 ${raw}`} onBlur={e => { if (!renameCharacter(raw, e.currentTarget.value)) e.currentTarget.value = raw; }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = raw; e.currentTarget.blur(); } }} />)}</td>
             <td>{c.scenes.length}</td><td>{c.lines}</td><td>{c.words}</td>{visibleScenes.map(s => <td key={s.id}>{c.byScene[s.id] ? <button className="report-presence" aria-label={`${c.name}，第${s.number}场，${c.byScene[s.id]}次发言`} title={s.heading} onClick={() => jump(s.id)}>{c.byScene[s.id]}</button> : <span className="report-caption">—</span>}</td>)}</tr>)}
           {!visiblePeople.length && <tr><td colSpan={4 + visibleScenes.length} className="empty">没有匹配的发言人物。</td></tr>}

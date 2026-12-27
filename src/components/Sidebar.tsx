@@ -10,8 +10,9 @@ import { SceneReviewFields } from './SceneReviewFields';
 import { useSceneList } from '../hooks/useSceneList';
 import { useStableActions } from '../hooks/useStableActions';
 import { useReorderMotion } from '../hooks/useReorderMotion';
+import type { GlideGroup } from '../utils/glide';
 import { useSlidingHighlight } from '../hooks/useSlidingHighlight';
-import { motionAllowed } from '../utils/motion';
+import { motionAllowed, revealIn } from '../utils/motion';
 
 const TABS: { key: SidebarMode; label: string }[] = [
   { key: 'navigator', label: '导航' },
@@ -24,6 +25,8 @@ const SIDEBAR_MOVE_MS = 220;
 
 export function Sidebar() {
   const sidebar = useStore((s) => s.sidebar);
+  // 页签先亮，几百条的列表在后台排好再换上来。
+  const shown = useDeferredValue(sidebar);
   const open = useStore((s) => s.sidebarOpen);
   const setSidebar = useStore((s) => s.setSidebar);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
@@ -64,9 +67,9 @@ export function Sidebar() {
               ))}
             </div>
             <div className="sidebar__body">
-              {sidebar === 'navigator' ? <NavigatorPanel /> : null}
-              {sidebar === 'outline' ? <OutlinePanel /> : null}
-              {sidebar === 'inspector' ? <InspectorPanel /> : null}
+              {shown === 'navigator' ? <NavigatorPanel /> : null}
+              {shown === 'outline' ? <OutlinePanel /> : null}
+              {shown === 'inspector' ? <InspectorPanel /> : null}
             </div>
           </div>
         </div>
@@ -74,6 +77,9 @@ export function Sidebar() {
     </aside>
   );
 }
+
+const NAV_ITEMS: GlideGroup = { selector: '[data-nav-scene]', keyOf: (node) => node.dataset.navScene };
+const OUTLINE_ITEMS: GlideGroup = { selector: '[data-outline-scene]', keyOf: (node) => node.dataset.outlineScene };
 
 function NavigatorPanel() {
   // 场景导航只读：打字时先沿用上一版列表，空闲时再更新，不占用输入的那一帧。
@@ -83,7 +89,7 @@ function NavigatorPanel() {
   const { pageOf } = usePagination();
   const [filter, setFilter] = React.useState('');
   const listRef = useRef<HTMLDivElement>(null);
-  useReorderMotion(listRef, 'data-nav-scene');
+  useReorderMotion(listRef, NAV_ITEMS, project);
 
   // 光标所在的那一场。写到下一场时，导航里的标记跟过去；它在列表外面就滚到看得见的地方。
   const currentScene = useMemo(() => {
@@ -95,10 +101,7 @@ function NavigatorPanel() {
   useEffect(() => {
     const list = listRef.current;
     const row = list?.querySelector('.nav-item.is-current');
-    if (!list || !row) return;
-    const view = list.getBoundingClientRect(), box = row.getBoundingClientRect();
-    if (box.top >= view.top && box.bottom <= view.bottom) return;
-    list.scrollTo({ top: list.scrollTop + box.top - view.top - (view.height - box.height) / 2, behavior: motionAllowed() ? 'smooth' : 'auto' });
+    if (list && row) revealIn(list, row);
   }, [currentScene]);
 
   const list = scenes.filter((s) => !filter || s.heading.includes(filter) || s.title.includes(filter));
@@ -177,7 +180,8 @@ const NavItem = memo(function NavItem({ scene, page, act, current, previousId, n
 const OUTLINE_DRAG_TYPE = 'application/x-guangying-outline-scene';
 
 function OutlinePanel() {
-  const scenes = useSceneList(useStore((s) => s.project));
+  const project = useStore((s) => s.project);
+  const scenes = useSceneList(project);
   const updateSceneMeta = useStore((s) => s.updateSceneMeta);
   const requestFocus = useStore((s) => s.requestFocus);
   const setView = useStore((s) => s.setView);
@@ -185,7 +189,7 @@ function OutlinePanel() {
   const [draggingId, setDraggingId] = React.useState<string | null>(null);
   const [over, setOver] = React.useState<{ elementId: string; edge: 'before' | 'after' } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const settleDropped = useReorderMotion(listRef, 'data-outline-scene');
+  const settleDropped = useReorderMotion(listRef, OUTLINE_ITEMS, project);
   const clearDrag = () => { drag.current = null; setDraggingId(null); setOver(null); };
   const validDrag = (event: React.DragEvent) => drag.current?.projectId === useStore.getState().project.id
     && Array.from(event.dataTransfer.types).includes(OUTLINE_DRAG_TYPE);

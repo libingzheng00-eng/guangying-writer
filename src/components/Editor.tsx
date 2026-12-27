@@ -10,6 +10,7 @@ import { imageTitle, pickImageFile, readImageFile } from '../utils/imageFiles';
 import { TitlePageCard } from './writing/TitlePageCard';
 import { useImageDrop } from './writing/useImageDrop';
 import { useProgressCollapsed } from './writing/useProgressCollapsed';
+import { useIndentMotion } from '../hooks/useIndentMotion';
 import { SmartTypeMenu } from './writing/SmartTypeMenu';
 import { caretOffset, splitHtml, domLength, domText, makeTextRange, setCaret, offsetOf } from '../utils/dom';
 import { applySmartDoubleQuotes } from '../utils/smartQuotes';
@@ -112,8 +113,9 @@ export function Editor() {
   // 写作页素材卡（声音 / 图片）的显示开关，只是本次的界面状态；创作版 PDF 仍会带上全部卡片。
   const [showCards, setShowCards] = useState(true);
   const [materialMenu, setMaterialMenu] = useState<{ clientX: number; clientY: number } | null>(null);
-  const [progressCollapsed, toggleProgress] = useProgressCollapsed();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [progressCollapsed, toggleProgress] = useProgressCollapsed(scrollRef);
+  useIndentMotion(scrollRef, (id) => refs.current.get(id));
   const contentRef = useRef<HTMLDivElement>(null);
   // One restoration per mount/document. Paging updates from later typing must
   // never reapply an old bookmark or move focus away from the user's controls.
@@ -167,7 +169,7 @@ export function Editor() {
       const host = scrollRef.current;
       if (pending !== restoreRef.current || pending.cancelled || state.documentEpoch !== pending.epoch || state.pdfExportMode || state.view !== 'write' || !host) return;
       pending.done = true;
-      if (state.focus || host.closest('[inert], [hidden]') || document.querySelector('[aria-modal="true"], .find-panel')) return;
+      if (state.focus || host.closest('[inert], [hidden]') || document.querySelector('[aria-modal="true"], .find-panel:not(.leaving-copy)')) return;
       const context = pending.context;
       if (!context) return;
       const node = context.activeId ? refs.current.get(context.activeId) : undefined;

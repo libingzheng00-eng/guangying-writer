@@ -1,18 +1,26 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useStore } from '../store/store';
 import { newElement } from '../model/project';
 import { CARD_COLORS } from '../model/elements';
 import { storyboardPageCounts, type StoryboardPlacement } from '../model/storyboard';
-import type { Scene } from '../model/types';
+import type { Scene, ScriptProject } from '../model/types';
 import { usePagination } from '../hooks/PaginationProvider';
 import { useSceneList } from '../hooks/useSceneList';
 import { useStableActions } from '../hooks/useStableActions';
-import { useReorderMotion } from '../hooks/useReorderMotion';
+import { sceneOrderChanged, useReorderMotion } from '../hooks/useReorderMotion';
+import { glideWhile, type GlideGroup } from '../utils/glide';
+import { revealIn } from '../utils/motion';
 import { safeDisplayColor } from '../utils/displayValues';
 import { SCENE_REVIEW_LABELS } from './SceneReviewFields';
 import { RichNoteField } from './RichNoteField';
 
 type DragState = { elementId: string; ids: string[] } | null;
+
+/** 换位置时会滑动的：每一幕和里面的场景卡（正文顺序里是每一行）。 */
+const ACTS_AND_CARDS: GlideGroup = { selector: '.cards__act, [data-scene-id]', keyOf: (node) => node.dataset.sceneId ?? `act:${node.dataset.actId}` };
+const boardOrderChanged = (before: ScriptProject, after: ScriptProject) => sceneOrderChanged(before, after)
+  || before.acts.length !== after.acts.length || before.acts.some((act, index) => act.id !== after.acts[index].id);
 
 export function CardsView() {
   const project = useStore((s) => s.project);
@@ -22,7 +30,7 @@ export function CardsView() {
     const state = useStore.getState();
     if (scrollRef.current && state.view === 'cards' && !state.pdfExportMode) scrollRef.current.scrollTop = state.writingContext?.cardsScrollTop || 0;
   }, [documentEpoch]);
-  const settleDropped = useReorderMotion(scrollRef, 'data-scene-id');
+  const settleDropped = useReorderMotion(scrollRef, ACTS_AND_CARDS, project, boardOrderChanged);
   const setView = useStore((s) => s.setView);
   const requestFocus = useStore((s) => s.requestFocus);
   const updateSceneMeta = useStore((s) => s.updateSceneMeta);
@@ -88,6 +96,18 @@ export function CardsView() {
   };
   const moveOptions = useMemo(() => <><option value="">移至…</option><option value="__ungrouped__">未归幕（保留正文位置）</option>{project.acts.map(act => <option key={act.id} value={act.id}>{act.title}</option>)}</>, [project.acts]);
 
+  // 收起、展开一幕，或弹出删除确认：下面的内容滑过去，不突然跳开。
+  const toggleCollapsed = (id: string) => glideWhile(scrollRef.current, { selector: '.cards__act' },
+    () => setCollapsed(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]));
+  const askDelete = (id: string | null) => glideWhile(scrollRef.current, { selector: '.cards__act, .cards__grid' }, () => setDeleting(id));
+  // 新增的幕、场景可能在很远的地方：加完就滚过去，让人看见它在哪里。
+  const addAndReveal = (add: () => void, selector: string) => {
+    const known = new Set(scrollRef.current?.querySelectorAll(selector));
+    flushSync(add);
+    const added = Array.from(scrollRef.current?.querySelectorAll(selector) ?? []).find(node => !known.has(node));
+    if (added && scrollRef.current) revealIn(scrollRef.current, added);
+  };
+
   const jump = (elementId: string) => {
     requestFocus(elementId, 'start', 'start');
     setView('write');
@@ -145,20 +165,20 @@ export function CardsView() {
     >
       <header className="cards__act-head">
         <button className="cards__collapse" aria-label={`${collapsed.includes(actId || '') ? '展开' : '收起'}${title}`} aria-expanded={!collapsed.includes(actId || '')}
-          onClick={() => setCollapsed(prev => prev.includes(actId || '') ? prev.filter(id => id !== (actId || '')) : [...prev, actId || ''])}>
-          {collapsed.includes(actId || '') ? '▸' : '▾'}
+          onClick={() => toggleCollapsed(actId || '')}>
+          <span aria-hidden>▾</span>
         </button>
         {actId ? <input className="cards__act-title" aria-label="幕名称" value={title} onChange={e => updateAct(actId, { title: e.target.value })} />
           : <span className="cards__act-title">未归幕</span>}
-        <span className="cards__act-count">{list.length} 场 · <span title="当前排版中含本组场景正文的页数；同页多场不重复，跨幕共页各自计入，不含标题页。">{pagesReady ? `${pageCounts.get(actId || '') || 0} 页` : '排版中…'}</span></span>
+        <span className="cards__act-count">{list.length} 场 · <span data-pending={pagesReady ? undefined : ''} title={pagesReady ? '当前排版中含本组场景正文的页数；同页多场不重复，跨幕共页各自计入，不含标题页。' : '正在重新排版，页数马上更新。'}>{pagesReady || pagination.pages.length ? `${pageCounts.get(actId || '') || 0} 页` : '排版中…'}</span></span>
         <span className="cards__act-hint">{dropTarget === (actId || '__ungrouped__')
           ? (actId ? `松开移入${title}` : '松开解除归幕，正文位置不变')
           : (!actId ? '暂存场景 · 保留正文位置' : '')}</span>
-        {actId && <button className="btn btn--ghost cards__remove-act" onClick={() => setDeleting(actId)}>删除幕</button>}
+        {actId && <button className="btn btn--ghost cards__remove-act" onClick={() => askDelete(actId)}>删除幕</button>}
       </header>
       {deleting === actId && actId && <div className="cards__delete-confirm" role="alertdialog" aria-label={`删除${title}`}>
         <span>删除「{title}」？其中 {list.length} 场将移到未归幕，正文和素材保留原位。</span>
-        <button className="btn btn--ghost" onClick={() => setDeleting(null)}>取消</button>
+        <button className="btn btn--ghost" onClick={() => askDelete(null)}>取消</button>
         <button className="btn" onClick={() => { removeAct(actId); setDeleting(null); }}>确认删除幕</button>
       </div>}
       <div
@@ -204,12 +224,13 @@ export function CardsView() {
             <option value="acts">按幕分组</option><option value="script">正文顺序</option>
           </select>
         </label>
-        {!selectedIds.length && <span className="hint">{displayOrder === 'acts' ? '拖动场号归幕 · Shift 连选 · ⌘/Ctrl 多选' : '上下移动整场 · Shift 连选'}</span>}
         <label className="cards__bulk-move">已选 {selectedIds.length} 场
           <select aria-label="移动选中的场景" disabled={!selectedIds.length} value="" onChange={e => {
             if (e.target.value) move(selectedIds, e.target.value === '__ungrouped__' ? null : e.target.value);
           }}>{moveOptions}</select>
         </label>
+        {/* 说明和所选工具轮流占同一处，选中卡片时左边的「移至」不挪位。 */}
+        {!selectedIds.length && <span className="hint">{displayOrder === 'acts' ? '拖动场号归幕 · Shift 连选 · ⌘/Ctrl 多选' : '上下移动整场 · Shift 连选'}</span>}
         {!!selectedIds.length && <div className="cards__selection-tools" role="group" aria-label="所选场景设置">
           <div className="cards__colors" aria-label="所选场景颜色">{CARD_COLORS.map((color, index) => <button key={color} aria-label={`场景颜色 ${index + 1}`} style={{ background: color }}
             onClick={() => useStore.getState().setBoardCardColors(selectedIds.map(id => `scene:${id}`), color)} />)}</div>
@@ -220,19 +241,19 @@ export function CardsView() {
           <button className="btn btn--ghost" onClick={() => { setSelected([]); anchor.current = null; }}>取消选择</button>
         </div>}
         <div className="spacer" />
-        <button className="btn btn--ghost" onClick={addAct}>
+        <button className="btn btn--ghost" onClick={() => addAndReveal(addAct, '.cards__act')}>
           + 新增幕
         </button>
         <button
           className="btn btn--primary"
-          onClick={() => {
+          onClick={() => addAndReveal(() => {
             const last = scenes[scenes.length - 1];
             if (last) addSceneAfter(last.elementId);
             else useStore.getState().mutate(p => {
               // 无场景旧工程也可添加；复用既有元素工厂。
               p.elements.push(newElement('scene_heading', ''), newElement('action', ''));
             });
-          }}
+          }, '[data-scene-id]')}
         >
           + 新增场景
         </button>

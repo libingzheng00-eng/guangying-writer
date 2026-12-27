@@ -1,9 +1,49 @@
+import { flushSync } from 'react-dom';
+
 /** 界面动画统一用这条曲线：起步快、收尾稳。与 motion.css 里的 --motion-ease 相同。 */
 export const MOTION_EASE = 'cubic-bezier(.2, .8, .2, 1)';
 
 /** 系统要求减少动态效果，或环境不支持动画时，一律直接到位。 */
 export function motionAllowed(): boolean {
   return typeof document.body.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** 内容原地换了一批（换人物、换筛选、翻页）：新内容淡进来，看得出已经换过。 */
+export function fadeIn(node: Element | null | undefined) {
+  if (node && motionAllowed()) node.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+}
+
+/**
+ * 滚到指定位置。近处平滑滚过去；隔得远时先落到旁边再滑进来，
+ * 不让几十页内容在眼前一闪而过，也不用等它滚完。
+ */
+export function glideScroll(host: HTMLElement, top: number) {
+  const goal = Math.max(0, Math.min(top, host.scrollHeight - host.clientHeight));
+  if (!motionAllowed()) { host.scrollTop = goal; return; }
+  const distance = goal - host.scrollTop;
+  if (Math.abs(distance) > host.clientHeight * 1.5) host.scrollTop = goal - Math.sign(distance) * host.clientHeight * .35;
+  host.scrollTo({ top: goal, behavior: 'smooth' });
+}
+
+/** 让一项完整地出现在画面里；已经看得见就不动。 */
+export function revealIn(host: HTMLElement, node: Element) {
+  const view = host.getBoundingClientRect(), box = node.getBoundingClientRect();
+  if (box.top >= view.top && box.bottom <= view.bottom) return;
+  glideScroll(host, host.scrollTop + box.top - view.top - Math.max(16, (view.height - box.height) / 2));
+}
+
+/** 删掉一张卡片：当场拿掉，原处留一张影子淡出。 */
+export function removeWithFade(nodes: Iterable<HTMLElement | null | undefined>, remove: () => void) {
+  if (!motionAllowed()) { remove(); return; }
+  const leave = Array.from(nodes).flatMap((node) => node ? [leaveCopyOf(node)] : []);
+  flushSync(remove);
+  leave.forEach((fade) => fade());
+}
+
+/** 整个界面一起换样子（日间 / 夜间）：旧画面溶成新画面，而不是闪一下。 */
+export function dissolve(change: () => void) {
+  if (typeof document.startViewTransition !== 'function' || !motionAllowed()) { change(); return; }
+  document.startViewTransition(() => { flushSync(change); });
 }
 
 /** 提示淡出所用的时间，与 motion.css 的 toast-out 相同。 */

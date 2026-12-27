@@ -54,11 +54,31 @@
   .app-shell .sidebar__content { animation: fade-in .2s ease-out; transition: opacity .16s ease-out; }
   .app-shell .sidebar.is-collapsed .sidebar__content { opacity: 0; }
 
+  .app-shell .sidebar__body > .panel { animation: view-in .16s ease-out; }
+
+  /* 新出现的一小块：候选词、备选台词、写作页素材卡、所选工具。只淡入，不挪位置。 */
+  .app-shell .smarttype { animation: fade-in .09s ease-out; }
+  .app-shell :is(.alt-dialogue-bar, .writing-material-card, .cards__selection-tools, .board__selection-tools) { animation: fade-in .14s ease-out; }
+  .app-shell .cards__delete-confirm { animation: pop-in .16s var(--motion-ease); }
+  .app-shell .cards__grid { animation: view-in .18s ease-out; }
+  .app-shell .cards__collapse > span { transition: transform .18s var(--motion-ease); }
+  .app-shell .cards__act-count [data-pending] { opacity: .5; }
+  .app-shell .cards__act-count span { transition: opacity .2s ease; }
+
+  /* 统计里的长度条从零长出来，先看见比例，再看数字。 */
+  @keyframes grow-x { from { transform: scaleX(0); } }
+  .app-shell .report-meter > div { transform-origin: 0 50%; animation: grow-x .45s var(--motion-ease); }
+
   /* 关掉弹窗、菜单后留下的影子（utils/motion.ts），它自己淡出，里面不再重播任何动画。 */
   .app-shell .leaving-copy, .app-shell .leaving-copy * { animation: none; transition: none; pointer-events: none; }
 
-  .app-shell[data-still] :is(button, summary, select, input, textarea) { transition: none; }
+  /* 换日间、夜间的那一刻全部直接换色：谁还留着自己的过渡，谁就会在溶解途中比别处亮一块。 */
+  .app-shell[data-still] *, .app-shell[data-still] *::before, .app-shell[data-still] *::after { transition: none !important; }
 }
+
+/* 换日间、夜间：旧画面溶成新画面。溶解时照样能点。 */
+::view-transition { pointer-events: none; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
 
 /* 导出 PDF 时冻结的是屏幕上的真实样式：动画和过渡一律停掉，不会把半路的样子写进文件。 */
 .app-shell[data-exporting] *, .app-shell[data-exporting] *::before, .app-shell[data-exporting] *::after { animation: none !important; transition: none !important; }

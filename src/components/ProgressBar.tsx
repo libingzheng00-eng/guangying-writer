@@ -118,7 +118,8 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
     const inPage = els.filter((e) => pages[e.id] === page - 1 || pages[e.id] === page);
     // 简单实现：跳到页首第一个元素
     const cand = inPage[0] || els[0];
-    if (cand) requestFocus(cand.id, 'start');
+    // 这一页的开头停在画面顶上；只求“看得见”的话，往后跳时它会贴在画面最底下。
+    if (cand) requestFocus(cand.id, 'start', 'start');
   };
 
   const [stripRef, stripWidth] = useSettledWidth();

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { deriveScenes } from '../model/project';
 import { CARD_COLORS } from '../model/elements';
@@ -7,7 +7,9 @@ import { BOARD_GRID_SIZE, boardBeatPosition, snapBoardPosition, type BoardCardPo
 import { cardCenters, marqueeSel } from '../model/selection';
 import { useSceneList } from '../hooks/useSceneList';
 import { useStableActions } from '../hooks/useStableActions';
-import type { Beat, BoardLink, Scene } from '../model/types';
+import { useReorderMotion } from '../hooks/useReorderMotion';
+import { motionAllowed, MOTION_EASE, removeWithFade } from '../utils/motion';
+import type { Beat, BoardLink, Scene, ScriptProject } from '../model/types';
 import { safeDisplayColor, safeEmbeddedImageSource } from '../utils/displayValues';
 import { SceneCard, BeatCard, type BoardCardActions } from './board/BoardCards';
 import { BoardLinks } from './board/BoardLinks';
@@ -38,6 +40,24 @@ const clampZoom = (value: number) => Math.max(.4, Math.min(2, Number.isFinite(va
 const SNAP_KEY = 'guangying:boardSnap';
 const loadBoardSnap = () => { try { return localStorage.getItem(SNAP_KEY) !== 'off'; } catch { return true; } };
 const saveBoardSnap = (on: boolean) => { try { localStorage.setItem(SNAP_KEY, on ? 'on' : 'off'); } catch { /* 本机偏好写不进去时只影响这一次 */ } };
+/** 卡片挪了位置、多了或少了（撤销、新增都算）；写字、改颜色不算。 */
+function boardCardsMoved(before: ScriptProject, after: ScriptProject): boolean {
+  const places = (project: ScriptProject) => [
+    ...project.sceneMeta.map((meta) => `${meta.elementId}:${meta.x}:${meta.y}`), ...project.beats.map((beat) => { const at = boardBeatPosition(beat); return `${beat.id}:${at.x}:${at.y}`; }),
+  ].join('|');
+  return (before.sceneMeta !== after.sceneMeta || before.beats !== after.beats) && places(before) !== places(after);
+}
+interface Viewport { x: number; y: number; zoom: number }
+/** 画布从哪里开始滑：不远就从原地；隔了一屏多就从旁边滑进来，不让一长串卡片从眼前飞过，也不露出还没画好的空白。 */
+function approachFrom(from: Viewport, to: Viewport, canvas: HTMLElement): Viewport {
+  const cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2;
+  const middle = (at: Viewport) => ({ x: (cx - at.x) / at.zoom, y: (cy - at.y) / at.zoom });
+  const start = middle(from), end = middle(to), dx = start.x - end.x, dy = start.y - end.y;
+  const screens = Math.hypot(dx * to.zoom / (cx * 2), dy * to.zoom / (cy * 2));
+  if (!(screens > 1.2)) return from;
+  const near = .35 / screens;
+  return { zoom: from.zoom, x: cx - (end.x + dx * near) * from.zoom, y: cy - (end.y + dy * near) * from.zoom };
+}
 const keepsNativeWheel = (target: EventTarget | null) => isTextTarget(target) ||
   (target instanceof Element && !!target.closest('.board__context-menu'));
 
@@ -56,6 +76,31 @@ export function BoardView() {
     if (state.view !== 'board') return;
     state.updateWritingContext({ board: { zoom: nextZoom ?? state.writingContext?.board?.zoom ?? 1, panX: next.x, panY: next.y } }, documentEpoch);
   };
+  // 点按钮放大、重置，或带你去看新卡片时，画布滑过去；滚轮和拖动画布是手在带着走，不加动画。
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const leaving = useRef<Viewport | null>(null);
+  const viewportMotion = useRef<Animation[]>([]);
+  const stopViewportMotion = () => { leaving.current = null; viewportMotion.current.forEach((animation) => animation.cancel()); viewportMotion.current = []; };
+  const glideViewport = (next: { x: number; y: number }, nextZoom?: number) => {
+    if (worldRef.current && motionAllowed()) {
+      // 读正画着的位置，不读目标位置：连点两下放大时，从半路上接着走。
+      const now = new DOMMatrixReadOnly(getComputedStyle(worldRef.current).transform);
+      leaving.current = { x: now.e, y: now.f, zoom: now.a };
+    }
+    moveViewport(next, nextZoom);
+  };
+  useLayoutEffect(() => {
+    if (!leaving.current || !worldRef.current || !canvasRef.current) return;
+    const to = { x: pan.x, y: pan.y, zoom }, from = approachFrom(leaving.current, to, canvasRef.current);
+    leaving.current = null;
+    stopViewportMotion();
+    const timing = { duration: 260, easing: MOTION_EASE };
+    viewportMotion.current = [
+      worldRef.current.animate([from, to].map((at) => ({ transform: `translate(${at.x}px, ${at.y}px) scale(${at.zoom})` })), timing),
+      canvasRef.current.animate([from, to].map((at) => ({ backgroundSize: `${BOARD_GRID_SIZE * at.zoom}px ${BOARD_GRID_SIZE * at.zoom}px`, backgroundPosition: `${at.x}px ${at.y}px` })), timing),
+    ];
+  }, [pan.x, pan.y, zoom]);
   const [filter, setFilter] = useState<Filter>('both');
   const [linkDraft, setLinkDraft] = useState<{ from: string; x: number; y: number; target: string | null } | null>(null);
   const [selectedLink, setSelectedLink] = useState<string | null>(null);
@@ -69,7 +114,6 @@ export function BoardView() {
   const [snapping, setSnapping] = useState(false);
   const [marquee, setMarquee] = useState<{ sx: number; sy: number; ex: number; ey: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1100, height: 700 });
   const addMenuRef = useRef<HTMLDetailsElement>(null);
   const viewMenuRef = useRef<HTMLDetailsElement>(null);
@@ -130,6 +174,14 @@ export function BoardView() {
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
   const visibleSelected = visibleIds.filter((id) => selectedIds.includes(id) || selectedIds.includes(id.slice(id.indexOf(':') + 1)));
   const links = useMemo(() => (project.boardLinks || []).filter((link) => visibleSet.has(link.from) && visibleSet.has(link.to)), [project.boardLinks, visibleSet]);
+  // 撤销拖动、新建卡片时，卡片滑回去或原地浮现，连着它的关系线跟着淡入。
+  useReorderMotion(canvasRef, {
+    selector: '[data-card]', keyOf: (node) => node.dataset.id, canvas: { selector: '.board__world', zoom },
+    attached: (moved) => {
+      const touched = new Set(links.filter((link) => [link.from, link.to].some((id) => moved.has(id.slice(id.indexOf(':') + 1)))).map((link) => link.id));
+      return touched.size ? Array.from(canvasRef.current!.querySelectorAll<SVGElement>('g.board-link')).filter((node) => touched.has(node.dataset.linkId!)) : [];
+    },
+  }, project, boardCardsMoved);
 
   const focusCanvas = useCallback(() => canvasRef.current?.focus({ preventScroll: true }), []);
   const cancelGesture = useCallback(() => {
@@ -177,7 +229,9 @@ export function BoardView() {
     const sceneCount = targets.filter((id) => id.startsWith('scene:')).length;
     if (sceneCount && !window.confirm(`删除 ${sceneCount} 场完整戏？这会删除这些场景的正文和故事信息，并清理相关连线；关联素材会保留并解除关联。${targets.length > sceneCount ? '\n选中的其他素材卡片也会删除。' : ''}\n可用撤销恢复。`)) return;
     const store = useStore.getState();
-    store.setSelectedIds(targets); store.deleteSelectedBoardCards();
+    const gone = new Set(targets.slice(0, 24).map((id) => id.slice(id.indexOf(':') + 1)));
+    const cards = Array.from(canvasRef.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []).filter((node) => gone.has(node.dataset.id!));
+    removeWithFade(cards, () => { store.setSelectedIds(targets); store.deleteSelectedBoardCards(); });
     setSelectedLink(null); lastAnchor.current = null;
     store.notify(`已删除 ${targets.length} 张卡片，可撤销`, 'ok');
   }, [visibleSet]);
@@ -219,6 +273,7 @@ export function BoardView() {
   }, [view, selectedLink, visibleSelected, deleteSelection, connectCards, cancelGesture]);
 
   const beginGesture = (event: React.MouseEvent, data: Pick<Gesture, 'mode' | 'members' | 'anchor' | 'additive' | 'previous'>) => {
+    stopViewportMotion();
     gesture.current = { ...data, sx: event.clientX, sy: event.clientY, zoom, pan, moved: false };
   };
   const onMouseDownCapture = (event: React.MouseEvent) => {
@@ -316,6 +371,7 @@ export function BoardView() {
   };
   const onWheel = (event: React.WheelEvent) => {
     if (keepsNativeWheel(event.target) || gesture.current || !canvasRef.current) return;
+    stopViewportMotion();
     const rect = canvasRef.current.getBoundingClientRect();
     // 按滚动量连续缩放：触控板一次只给很小的 delta，不再每个事件跳 10%。
     // 触控板捏合（ctrlKey）比普通滚轮灵敏一些；鼠标滚轮一格约为 ±11%。
@@ -328,16 +384,23 @@ export function BoardView() {
     const target = clampZoom(next);
     const x = canvasSize.width / 2, y = canvasSize.height / 2;
     const round = (value: number) => Math.round(value * 100) / 100;
-    moveViewport({ x: round(x - (x - pan.x) * target / zoom), y: round(y - (y - pan.y) * target / zoom) }, target);
+    glideViewport({ x: round(x - (x - pan.x) * target / zoom), y: round(y - (y - pan.y) * target / zoom) }, target);
+  };
+  /** 新卡片按顺序排在后面，常常在画面外：把画布带过去，让人看见它；已经看得见就不动。 */
+  const showCard = (at: { x: number; y: number }, size: { w: number; h: number }) => {
+    const margin = 24, left = pan.x + at.x * zoom, top = pan.y + at.y * zoom;
+    if (left >= margin && top >= margin && left + size.w * zoom <= canvasSize.width - margin && top + size.h * zoom <= canvasSize.height - margin) return;
+    glideViewport({ x: Math.round(canvasSize.width / 2 - (at.x + size.w / 2) * zoom), y: Math.round(canvasSize.height / 2 - (at.y + size.h / 2) * zoom) });
   };
   const closeAddMenu = () => { if (addMenuRef.current) addMenuRef.current.open = false; };
   const addCard = (kind: 'beat' | 'sound') => {
     const store = useStore.getState(); const pos = autoPos(deriveScenes(store.project).length + store.project.beats.length);
-    const id = store.addBeat(pos.x, pos.y, '', kind); selectCard(`beat:${id}`); closeAddMenu();
+    const id = store.addBeat(pos.x, pos.y, '', kind); selectCard(`beat:${id}`); closeAddMenu(); showCard(pos, DISPLAY[kind]);
   };
   const addScene = () => {
     const store = useStore.getState(); const pos = autoPos(deriveScenes(store.project).length + store.project.beats.length);
-    const id = store.addBoardScene(pos.x, pos.y); if (id) selectCard(`scene:${id}`); closeAddMenu();
+    const id = store.addBoardScene(pos.x, pos.y); closeAddMenu();
+    if (id) { selectCard(`scene:${id}`); showCard(pos, DISPLAY.scene); }
   };
   // 新建 / 拖入图片卡共用：读取并解码成功才建卡；读取期间换了工程就放弃。
   const addImageCards = async (files: File[], at?: { x: number; y: number }) => {
@@ -350,6 +413,7 @@ export function BoardView() {
         const store = useStore.getState();
         const pos = at ? { x: at.x + index * 24, y: at.y + index * 24 } : autoPos(deriveScenes(store.project).length + store.project.beats.length);
         last = store.addBeat(pos.x, pos.y, '', 'image', { img, title: imageTitle(file) });
+        if (!at) showCard(pos, DISPLAY.image);
       } catch {
         if (useStore.getState().documentEpoch === documentEpoch) useStore.getState().notify(`无法读取图片“${file.name}”，请尝试有效的 PNG、JPEG 或 WebP 文件。`, 'error');
       }
@@ -450,7 +514,7 @@ export function BoardView() {
           <div className="board__menu">
             <label><input type="checkbox" aria-label="显示网格" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />显示网格</label>
             <label><input type="checkbox" aria-label="磁吸网格" checked={snap} onChange={(e) => setSnap(e.target.checked)} />磁吸网格 · Alt 暂停</label>
-            <hr /><button onClick={() => { moveViewport({ x: 0, y: 0 }, 1); if (viewMenuRef.current) viewMenuRef.current.open = false; }}>重置视图</button>
+            <hr /><button onClick={() => { glideViewport({ x: 0, y: 0 }, 1); if (viewMenuRef.current) viewMenuRef.current.open = false; }}>重置视图</button>
           </div>
         </details>
       </div>
@@ -459,7 +523,7 @@ export function BoardView() {
       onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}
       style={{ backgroundSize: `${BOARD_GRID_SIZE * zoom}px ${BOARD_GRID_SIZE * zoom}px`, backgroundPosition: `${pan.x}px ${pan.y}px` }}
       onWheel={onWheel} onMouseDownCapture={onMouseDownCapture} onMouseDown={onMouseDown} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}>
-      <div className="board__world" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+      <div ref={worldRef} className="board__world" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
         <BoardLinks links={links} layouts={layoutMap} selectedLink={selectedLink} zoom={zoom} onSelect={selectLink} onFinish={focusCanvas} />
         {linkDraft && draftFrom && <svg className="board-links board-links--draft" aria-hidden="true"><path className="board-link__draft"
           d={`M ${draftFrom.x + draftFrom.w} ${draftFrom.y + draftFrom.h / 2} L ${linkDraft.x} ${linkDraft.y}`} vectorEffect="non-scaling-stroke" /></svg>}

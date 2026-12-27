@@ -4,6 +4,7 @@ import { deriveScenes } from '../model/project';
 import { ELEMENT_META } from '../model/elements';
 import { plainOf } from '../model/textCache';
 import type { ScriptElement } from '../model/types';
+import { useContentFade } from '../hooks/useContentFade';
 import { TRANSLATION_LANGUAGES, isTranslatable, translationProgress, translationState, type TranslationLanguage } from '../model/translation';
 
 type Filter = 'all' | 'missing' | 'stale';
@@ -35,6 +36,8 @@ export function BilingualView() {
   }, [rows]);
   const visibleCount = filter === 'all' ? progress.total : progress[filter];
   const store = useStore.getState;
+  const list = useRef<HTMLDivElement>(null);
+  useContentFade(list, `${lang}:${filter}`);
 
   return (
     <div className="bilingual">
@@ -63,7 +66,7 @@ export function BilingualView() {
         <button className={`btn btn--ghost${glossaryOpen ? ' is-active' : ''}`} aria-pressed={glossaryOpen} onClick={() => setGlossaryOpen((open) => !open)}>译名表</button>
       </div>
       <div className="bilingual__body">
-        <div className="bilingual__list" role="list" aria-label="原文与译文"
+        <div ref={list} className="bilingual__list" role="list" aria-label="原文与译文"
           onFocus={(event) => setEditing((event.target as HTMLElement).closest<HTMLElement>('.bilingual__row')?.dataset.id ?? null)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEditing(null); }}>
           <div className="bilingual__head" aria-hidden="true"><span>原文</span><span>{TRANSLATION_LANGUAGES.find((item) => item.code === lang)?.label}译文</span></div>
