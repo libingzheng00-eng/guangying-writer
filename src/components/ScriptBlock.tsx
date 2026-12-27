@@ -1,7 +1,8 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { ScriptElement, ScriptSettings } from '../model/types';
+import type { FocusRequest } from '../store/types';
 import { ELEMENT_META } from '../model/elements';
-import { isBlank } from '../utils/text';
+import { isBlank, isPlainMarkup } from '../utils/text';
 import { setCaret, offsetOf, makeTextRange, domText } from '../utils/dom';
 import { validateCharacterSourceTarget } from '../app/characterNavigation';
 import { useStore } from '../store/store';
@@ -50,8 +51,7 @@ export interface BlockProps {
 }
 
 /** 「显示译文」打开时，这一段要在下面显示的译文（纯文本）。只读显示，不进正文。 */
-function useShownTranslation(el: ScriptElement): string | undefined {
-  const lang = useStore((s) => s.shownTranslation);
+export function shownTranslationOf(el: ScriptElement, lang: string | null | undefined): string | undefined {
   const text = lang ? el.tr?.[lang]?.text : undefined;
   return text && text.trim() ? text : undefined;
 }
@@ -72,14 +72,22 @@ function sameBlockProps(a: BlockProps, b: BlockProps): boolean {
     sameSceneNumber(a.sceneNumber, b.sceneNumber);
 }
 
-/** 只读渲染（分页预览、打印、测量） */
-export const StaticBlock = memo(StaticBlockView, sameBlockProps);
+/**
+ * 只读渲染（分页预览、打印、测量）。
+ * 只有带译文的段落才关心「显示译文」开关。长剧本有几千段，没有译文的段落不去订阅，
+ * 每次按键就不必把它们挨个问一遍。
+ */
+export const StaticBlock = memo(function StaticBlock(props: BlockProps) {
+  return props.el.tr ? <TranslatedStaticBlock {...props} /> : staticBlock(props);
+}, sameBlockProps);
 
-function StaticBlockView(props: BlockProps) {
+function TranslatedStaticBlock(props: BlockProps) {
+  return staticBlock(props, useStore((s) => shownTranslationOf(props.el, s.shownTranslation)));
+}
+
+function staticBlock(props: BlockProps, translation?: string) {
   const { el, settings, half, spaceBefore, revColor, sceneNumber, contdSuffix, className, innerRef } = props;
-  const translation = useShownTranslation(el);
   const el0 = sceneNumber && sceneNumber.text !== undefined ? { ...el, text: sceneNumber.text } : el;
-  const empty = isBlank(el0.text);
   const cls = [
     'sc-el',
     `sc-el--${el.type}`,
@@ -100,10 +108,11 @@ function StaticBlockView(props: BlockProps) {
       data-contd={contdSuffix || undefined}
       data-tr={translation}
       style={blockStyle({ settings, half, spaceBefore, revColor }, el0)}
-      dangerouslySetInnerHTML={{ __html: el0.text || '<br>' }}
+      {...(el0.text && isPlainMarkup(el0.text)
+        ? { children: el0.text }
+        : { dangerouslySetInnerHTML: { __html: el0.text || '<br>' } })}
     />
   );
-  void empty;
 
   if (el.type === 'scene_heading' && sceneNumber && (sceneNumber.left || sceneNumber.right)) {
     return (
@@ -119,6 +128,10 @@ function StaticBlockView(props: BlockProps) {
 
 export interface EditableBlockProps extends BlockProps {
   selected?: boolean;
+  /** 发给本段的聚焦请求。由写作页统一订阅后传进来，段落自己不订阅，几千段不会每次按键都被问一遍。 */
+  focus?: FocusRequest | null;
+  /** 「显示译文」打开时本段要显示的译文，同样由写作页传进来。 */
+  translation?: string;
   onInput?: (html: string, event: InputEvent) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
   readOnly?: boolean;
@@ -132,10 +145,10 @@ export interface EditableBlockProps extends BlockProps {
 
 /** 可编辑渲染（写作视图） */
 export const EditableBlock = memo(EditableBlockView, (a: EditableBlockProps, b: EditableBlockProps) =>
-  sameBlockProps(a, b) && a.selected === b.selected && a.readOnly === b.readOnly);
+  sameBlockProps(a, b) && a.selected === b.selected && a.readOnly === b.readOnly &&
+  a.focus === b.focus && a.translation === b.translation);
 
 function EditableBlockView(props: EditableBlockProps) {
-  const translation = useShownTranslation(props.el);
   const {
     el,
     settings,
@@ -146,6 +159,8 @@ function EditableBlockView(props: EditableBlockProps) {
     className,
     innerRef,
     selected,
+    focus,
+    translation,
     onInput,
     onKeyDown,
     onFocus,
@@ -155,8 +170,6 @@ function EditableBlockView(props: EditableBlockProps) {
     onCompositionStart,
     onCompositionEnd,
   } = props;
-  // 只订阅发给本段的聚焦请求；其他段落不因别处聚焦而重画。
-  const focus = useStore((s) => (s.focus && s.focus.id === el.id ? s.focus : null));
   const localRef = useRef<HTMLDivElement | null>(null);
   const detachedSelectionRef = useRef<{ node: HTMLDivElement; start: number; end: number } | null>(null);
   const empty = isBlank(el.text);
@@ -180,12 +193,15 @@ function EditableBlockView(props: EditableBlockProps) {
   useLayoutEffect(() => {
     const node = localRef.current;
     if (!node) return;
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const saved = document.activeElement === node && range && node.contains(range.startContainer) && node.contains(range.endContainer)
-      ? [offsetOf(node, range.startContainer, range.startOffset), offsetOf(node, range.endContainer, range.endOffset)] : null;
     if (node.innerHTML !== el.text) {
-      node.innerHTML = el.text;
+      // 只有正在写的那一段需要记住光标。读选区会强制浏览器排一次版：
+      // 打开长剧本时若每段都读，几千段就要排几千次，界面会停住好几秒。
+      const selection = document.activeElement === node ? window.getSelection() : null;
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const saved = range && node.contains(range.startContainer) && node.contains(range.endContainer)
+        ? [offsetOf(node, range.startContainer, range.startOffset), offsetOf(node, range.endContainer, range.endOffset)] : null;
+      if (isPlainMarkup(el.text)) node.textContent = el.text;
+      else node.innerHTML = el.text;
       if (saved && selection) {
         selection.removeAllRanges();
         selection.addRange(makeTextRange(node, saved[0], saved[1]));
@@ -195,8 +211,10 @@ function EditableBlockView(props: EditableBlockProps) {
     detachedSelectionRef.current = null;
     // 场号包装也可能由设置切换重建：只恢复真正丢到 body 的编辑焦点，
     // 不抢设置对话框、查找、工具栏或多选模式的焦点。
-    if (detached && detached.node !== node && !props.readOnly && selection &&
+    if (detached && detached.node !== node && !props.readOnly &&
         (document.activeElement === document.body || document.activeElement === detached.node)) {
+      const selection = window.getSelection();
+      if (!selection) return;
       node.focus({ preventScroll: true });
       selection.removeAllRanges();
       selection.addRange(makeTextRange(node, detached.start, detached.end));

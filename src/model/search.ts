@@ -1,5 +1,5 @@
 import type { ElementType, ScriptElement } from './types';
-import { plain } from '../utils/text';
+import { isPlainMarkup, plain } from '../utils/text';
 
 export interface SearchOptions {
   caseSensitive?: boolean;
@@ -25,6 +25,7 @@ export interface SearchMatch {
  */
 export function searchText(html: string): string {
   if (!html) return '';
+  if (isPlainMarkup(html)) return html;
   if (typeof document !== 'undefined') {
     const template = document.createElement('template');
     template.innerHTML = html;

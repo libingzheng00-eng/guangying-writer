@@ -13,6 +13,15 @@ export function plain(html: string): string {
     .replace(/&#39;/g, "'");
 }
 
+/**
+ * 正文里没有任何标记或转义：这段文字本身就是它显示出来的样子，不必再交给 HTML 解析器。
+ * 绝大多数段落都是这样；打开长剧本时逐段解析要花掉一百多毫秒。
+ * 回车符和空字符会被解析器改写，所以也排除在外。
+ */
+export function isPlainMarkup(html: string): boolean {
+  return !/[<&\r\0]/.test(html);
+}
+
 const ESC: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { ScriptElement, ScriptProject } from '../model/types';
+import React, { createContext, startTransition, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ScriptElement, ScriptProject, ScriptSettings } from '../model/types';
 import { useStore } from '../store/store';
 import { StaticBlock } from '../components/ScriptBlock';
 import { keepWithNext, canSplit, contdLabelFor, characterForDialogue, deriveWritingElements, CONTD_SUFFIX } from '../model/flow';
@@ -67,6 +67,8 @@ function buildItems(project: ScriptProject): Item[] {
     if (el.dual && el.dualGroup) {
       const group: ScriptElement[] = [];
       const g = el.dualGroup;
+      // 本组第一段就是当前这一段：备忘和省略段在上面已经跳过。
+      const startIndex = i;
       while (i < els.length && els[i].dualGroup === g) {
         if (!(els[i].type === 'note' || els[i].omit)) group.push(els[i]);
         i += 1;
@@ -76,7 +78,7 @@ function buildItems(project: ScriptProject): Item[] {
           key: `d:${g}`,
           kind: 'dual',
           elements: group,
-          startIndex: els.indexOf(group[0]),
+          startIndex,
           marginTopLines: project.settings.indent[group[0].type]?.spaceBefore ?? 1,
           keep: 2,
         });
@@ -240,6 +242,37 @@ export function usePagination(): PaginationResult {
   return useContext(Ctx);
 }
 
+/** 隐藏测量稿一次放多少段：量一批大约占一帧，量完就把主线程还给输入和滚动。 */
+const MEASURE_BATCH = 200;
+
+/** 影响每一段折行的共同条件；任何一项变了，之前量过的高度全部作废。 */
+interface MeasureLayout {
+  settings: ScriptSettings;
+  paper: string;
+  shownTranslation: string | null;
+  /** 换到另一块屏幕或缩放整个窗口时，字宽取整可能不同。 */
+  pixelRatio: number;
+}
+
+interface MeasuredHeight {
+  elements: ScriptElement[];
+  /** 场号、续说标记这些不在段落对象里、但会影响折行的显示内容 */
+  decoration: string;
+  height: number;
+}
+
+interface MeasureRequest {
+  project: ScriptProject;
+  geo: { contentWidthPx: number; contentHeightPx: number; fontSizePx: number; lineHeightPx: number };
+  key: string;
+  items: Item[];
+  /** 这次还没有量过的段落 */
+  pending: Item[];
+  sceneNumberOf: (el: ScriptElement) => { left?: string; right?: string; text: string } | undefined;
+  contdSuffixOf: (el: ScriptElement) => string | undefined;
+  decorationOf: (item: Item) => string;
+}
+
 export function PaginationProvider({ children }: { children: React.ReactNode }) {
   const project = useStore((s) => s.project);
   const version = useStore((s) => s.version);
@@ -247,20 +280,6 @@ export function PaginationProvider({ children }: { children: React.ReactNode }) 
   const setPageCount = useStore((s) => s.setPageCount);
   // 显示译文会让每段变高，分页要跟着重算（预览里即对照版 PDF）。
   const shownTranslation = useStore((s) => s.shownTranslation);
-  const refs = useRef(new Map<string, HTMLElement>());
-  // 每个测量块一个固定的 ref 回调：块不重画时不会反复解绑、重绑。
-  const refCallbacks = useRef(new Map<string, (node: HTMLElement | null) => void>());
-  const measureRef = (key: string) => {
-    let callback = refCallbacks.current.get(key);
-    if (!callback) {
-      callback = (node) => {
-        if (node) refs.current.set(key, node);
-        else refs.current.delete(key);
-      };
-      refCallbacks.current.set(key, callback);
-    }
-    return callback;
-  };
   const [result, setResult] = useState<PaginationResult>({
     pages: [],
     pageOf: {},
@@ -282,113 +301,166 @@ export function PaginationProvider({ children }: { children: React.ReactNode }) 
   }, [project.settings, paperName]);
 
   /*
-   * 隐藏的测量稿只在停笔 180ms 后才换成最新正文：打字时它完全不重画，
-   * 每次按键不再为几千段测量块做一遍渲染。停笔后先画出测量稿，再在提交后量高度、分页。
-   * 测量用的工程、几何参数和 readyKey 来自同一次请求，与原来「定时器里读当前测量稿」一致。
+   * 量过的高度按段落记住：改一段只重量这一段，不再为一个字把整部剧本重新排一遍。
+   * 还没量过的段落（刚打开、改了版式）分成小批放进隐藏稿，一批一帧地量，期间照样能打字和滚动。
+   * 隐藏稿用的是与预览、打印相同的段落组件，量完就撤掉，不再长期占着一整份稿子。
    */
-  const [request, setRequest] = useState<{ project: ScriptProject; geo: typeof geo; key: string } | null>(null);
+  const heights = useRef(new Map<string, MeasuredHeight>());
+  const measuredLayout = useRef<MeasureLayout | null>(null);
+  const nodes = useRef(new Map<string, HTMLElement>());
+  const [batch, setBatch] = useState<{ request: MeasureRequest; from: number } | null>(null);
+
   useEffect(() => {
+    let cancelled = false;
+    // 停笔 180ms 后才开始量；期间又有改动就作废重来，已经量好的段落留着下次直接用。
     const timer = setTimeout(() => {
-      setRequest({ project, geo, key: requestedKey });
+      void (async () => {
+        // 字体加载会改变折行，必须等字体就绪后测量，才能向 PDF 导出声明 ready。
+        if (document.fonts) await document.fonts.ready;
+        if (cancelled) return;
+        const layout: MeasureLayout = { settings: project.settings, paper: paperName, shownTranslation, pixelRatio: window.devicePixelRatio };
+        const known = measuredLayout.current;
+        if (!known || known.settings !== layout.settings || known.paper !== layout.paper ||
+            known.shownTranslation !== layout.shownTranslation || known.pixelRatio !== layout.pixelRatio) {
+          heights.current.clear();
+          measuredLayout.current = layout;
+        }
+        const request = planMeasurement(project, geo, requestedKey, heights.current);
+        if (request.pending.length) setBatch({ request, from: 0 });
+        else finish(request);
+      })();
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      setBatch(null);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, requestedKey, geo, project.revisions, project.titlePage.show, project.settings.titlePageBreak, project.pageLock, shownTranslation]);
 
-  useEffect(() => {
-    if (!request) return;
-    let cancelled = false;
-    (async () => {
-      // 字体加载会改变折行，必须等字体就绪后测量，才能向 PDF 导出声明 ready。
-      if (document.fonts) await document.fonts.ready;
-      if (cancelled) return;
-      const heights = new Map<string, number>();
-      refs.current.forEach((node, key) => heights.set(key, node.offsetHeight));
-      const measured = paginateMeasured(request.project, heights, request.geo);
-      setResult({ ...measured, readyKey: request.key });
-      setPageCount(measured.pages.length);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [request, setPageCount]);
-
-  const measureNode = useMemo(() => {
-    if (!request) return null;
-    const source = request.project;
-    const settings = source.settings;
-    const items = buildItems(source);
-    const writingDerivation = deriveWritingElements(source.elements);
-    const sceneNo: Record<string, string> = {};
-    deriveScenes(source).forEach((scene) => {
-      sceneNo[scene.elementId] = scene.number;
-    });
-    const contdSuffixFor = (element: ScriptElement) => settings.contdCharacter !== false &&
-      writingDerivation.contdCharacters.has(element) ? CONTD_SUFFIX : undefined;
-    const sceneNumberFor = (el: ScriptElement) =>
-      el.type === 'scene_heading' && settings.autoNumberScenes
-        ? {
-            left: settings.sceneNumber === 'left' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
-            right: settings.sceneNumber === 'right' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
-            text: stripSceneNumber(el.text),
-          }
-        : undefined;
-    // 删掉的段落不再保留 ref 回调；只在明显积累时清理。
-    const callbacks = refCallbacks.current;
-    if (callbacks.size > items.length + 64) {
-      const live = new Set(items.map((item) => item.key));
-      for (const key of callbacks.keys()) if (!live.has(key)) callbacks.delete(key);
+  // 全部量完才分页，并声明这一版可以导出。读者的重画可以被输入打断。
+  function finish(request: MeasureRequest) {
+    const measured = paginateMeasured(request.project,
+      new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
+    startTransition(() => setResult({ ...measured, readyKey: request.key }));
+    setPageCount(measured.pages.length);
+    // 删掉的段落不再保留高度；只在明显积累时清理。
+    if (heights.current.size > request.items.length + 64) {
+      const live = new Set(request.items.map((item) => item.key));
+      for (const key of heights.current.keys()) if (!live.has(key)) heights.current.delete(key);
     }
-    return (
-      <div
-        className="sc-measure"
-        aria-hidden
-        style={{
-          width: `${request.geo.contentWidthPx}px`,
-          fontFamily: fontStackOf(settings.fontKey),
-          fontSize: `${settings.fontSize}pt`,
-          lineHeight: settings.lineHeight,
-        }}
-      >
-        {items.map((item) =>
-          item.kind === 'dual' ? (
-            <div key={item.key} className="sc-dual-row" ref={measureRef(item.key)}>
-              <div className="sc-dual-col">
-                {item.elements
-                  .filter((e) => (e.dual || 'left') === 'left')
-                  .map((e) => (
-                    <StaticBlock key={e.id} el={e} settings={settings} half sceneNumber={sceneNumberFor(e)} contdSuffix={contdSuffixFor(e)} />
-                  ))}
-              </div>
-              <div className="sc-dual-col">
-                {item.elements
-                  .filter((e) => (e.dual || 'left') === 'right')
-                  .map((e) => (
-                    <StaticBlock key={e.id} el={e} settings={settings} half sceneNumber={sceneNumberFor(e)} contdSuffix={contdSuffixFor(e)} />
-                  ))}
-              </div>
-            </div>
-          ) : (
-            <StaticBlock
-              key={item.key}
-              el={item.elements[0]}
-              settings={settings}
-              sceneNumber={sceneNumberFor(item.elements[0])}
-              contdSuffix={contdSuffixFor(item.elements[0])}
-              innerRef={measureRef(item.key)}
-            />
-          ),
-        )}
-      </div>
-    );
-    // measureRef 只读写 ref，不需要作为依赖。
+  }
+
+  useLayoutEffect(() => {
+    if (!batch) return;
+    const { request, from } = batch;
+    for (const item of request.pending.slice(from, from + MEASURE_BATCH)) {
+      const node = nodes.current.get(item.key);
+      if (node) heights.current.set(item.key, { elements: item.elements, decoration: request.decorationOf(item), height: node.offsetHeight });
+    }
+    const next = from + MEASURE_BATCH;
+    if (next >= request.pending.length) {
+      setBatch(null);
+      finish(request);
+      return;
+    }
+    const timer = setTimeout(() => setBatch({ request, from: next }), 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request]);
+  }, [batch]);
 
   return (
     <Ctx.Provider value={result}>
-      {measureNode}
+      {batch ? <MeasureSheet request={batch.request} from={batch.from} nodes={nodes.current} /> : null}
       {children}
     </Ctx.Provider>
+  );
+}
+
+/** 这次分页需要哪些段落，其中哪些还没有量过。 */
+function planMeasurement(
+  source: ScriptProject,
+  geo: MeasureRequest['geo'],
+  key: string,
+  known: ReadonlyMap<string, MeasuredHeight>,
+): MeasureRequest {
+  const settings = source.settings;
+  const items = buildItems(source);
+  const writingDerivation = deriveWritingElements(source.elements);
+  const sceneNo: Record<string, string> = {};
+  deriveScenes(source).forEach((scene) => {
+    sceneNo[scene.elementId] = scene.number;
+  });
+  const contdSuffixOf = (element: ScriptElement) => settings.contdCharacter !== false &&
+    writingDerivation.contdCharacters.has(element) ? CONTD_SUFFIX : undefined;
+  const sceneNumberOf = (el: ScriptElement) =>
+    el.type === 'scene_heading' && settings.autoNumberScenes
+      ? {
+          left: settings.sceneNumber === 'left' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
+          right: settings.sceneNumber === 'right' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
+          text: stripSceneNumber(el.text),
+        }
+      : undefined;
+  const decorationOf = (item: Item) => item.elements.map((el) => {
+    const number = sceneNumberOf(el);
+    return `${number?.left ?? ''}|${number?.right ?? ''}|${contdSuffixOf(el) ?? ''}`;
+  }).join('\n');
+  const pending = items.filter((item) => {
+    const entry = known.get(item.key);
+    return !entry || entry.elements.length !== item.elements.length ||
+      entry.elements.some((el, index) => el !== item.elements[index]) || entry.decoration !== decorationOf(item);
+  });
+  return { project: source, geo, key, items, pending, sceneNumberOf, contdSuffixOf, decorationOf };
+}
+
+/** 隐藏的测量稿：只放这一批段落，版面参数与正文完全相同。 */
+function MeasureSheet({ request, from, nodes }: { request: MeasureRequest; from: number; nodes: Map<string, HTMLElement> }) {
+  const { project, geo, sceneNumberOf, contdSuffixOf } = request;
+  const settings = project.settings;
+  const measureRef = (key: string) => (node: HTMLElement | null) => {
+    if (node) nodes.set(key, node);
+    else nodes.delete(key);
+  };
+  return (
+    <div
+      className="sc-measure"
+      aria-hidden
+      style={{
+        width: `${geo.contentWidthPx}px`,
+        fontFamily: fontStackOf(settings.fontKey),
+        fontSize: `${settings.fontSize}pt`,
+        lineHeight: settings.lineHeight,
+      }}
+    >
+      {request.pending.slice(from, from + MEASURE_BATCH).map((item) =>
+        item.kind === 'dual' ? (
+          <div key={item.key} className="sc-dual-row" ref={measureRef(item.key)}>
+            <div className="sc-dual-col">
+              {item.elements
+                .filter((e) => (e.dual || 'left') === 'left')
+                .map((e) => (
+                  <StaticBlock key={e.id} el={e} settings={settings} half sceneNumber={sceneNumberOf(e)} contdSuffix={contdSuffixOf(e)} />
+                ))}
+            </div>
+            <div className="sc-dual-col">
+              {item.elements
+                .filter((e) => (e.dual || 'left') === 'right')
+                .map((e) => (
+                  <StaticBlock key={e.id} el={e} settings={settings} half sceneNumber={sceneNumberOf(e)} contdSuffix={contdSuffixOf(e)} />
+                ))}
+            </div>
+          </div>
+        ) : (
+          <StaticBlock
+            key={item.key}
+            el={item.elements[0]}
+            settings={settings}
+            sceneNumber={sceneNumberOf(item.elements[0])}
+            contdSuffix={contdSuffixOf(item.elements[0])}
+            innerRef={measureRef(item.key)}
+          />
+        ),
+      )}
+    </div>
   );
 }

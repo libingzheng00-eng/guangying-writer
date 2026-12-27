@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { usePagination } from '../hooks/PaginationProvider';
-import { EditableBlock } from './ScriptBlock';
+import { EditableBlock, shownTranslationOf } from './ScriptBlock';
 import { ProgressBar } from './ProgressBar';
 import { WritingMaterialCards } from './writing/WritingMaterials';
 import { WritingContextMenu } from './writing/WritingContextMenu';
@@ -24,6 +24,7 @@ import { fontStackOf } from '../model/elements';
 import { createSmartTypeCatalogReader, getSmartTypeSuggestions, type SmartTypeCatalog, type SmartTypeSuggestion } from '../model/smarttype';
 import { searchText } from '../model/search';
 import type { ScriptElement, ElementType } from '../model/types';
+import type { FocusRequest } from '../store/types';
 import { safeEmbeddedImageSource } from '../utils/displayValues';
 
 
@@ -75,6 +76,9 @@ export function Editor() {
   const pdfExportMode = useStore((s) => s.pdfExportMode);
   const version = useStore((s) => s.version);
   const documentEpoch = useStore((s) => s.documentEpoch);
+  // 聚焦请求和「显示译文」只在这里订阅一次，再传给对应的段落。
+  const focus = useStore((s) => s.focus);
+  const shownTranslation = useStore((s) => s.shownTranslation);
   const { lineHeightPx, contentWidthPx, readyKey } = usePagination();
 
   const refs = useRef(new Map<string, HTMLDivElement>());
@@ -846,7 +850,8 @@ export function Editor() {
   const handlerCache = useRef(new Map<string, ReturnType<typeof createBlockHandlers>>());
   const rowCache = useRef(new Map<string, {
     el: ScriptElement; settings: typeof project.settings; half: boolean; selected: boolean; selectMode: boolean; position: number;
-    revColor?: string; contdSuffix?: string; numbered: boolean; left?: string; right?: string; node: React.ReactElement;
+    revColor?: string; contdSuffix?: string; numbered: boolean; left?: string; right?: string;
+    focus: FocusRequest | null; translation?: string; node: React.ReactElement;
   }>());
   const blockHandlers = (id: string) => {
     let handlers = handlerCache.current.get(id);
@@ -1026,12 +1031,15 @@ export function Editor() {
     const left = numbered && showSceneNumber('left') ? sceneNo[el.id] : undefined;
     const right = numbered && showSceneNumber('right') ? sceneNo[el.id] : undefined;
     const position = selectMode ? (elementIndex.get(el.id) ?? 0) + 1 : 0;
+    const blockFocus = focus && focus.id === el.id ? focus : null;
+    const translation = shownTranslationOf(el, shownTranslation);
     // 段落和它的显示参数都没变时，直接复用上一次的 React 元素：React 遇到同一个元素会整段跳过，
     // 打字时几千段里只有正在写的那一段需要处理。
     const cached = rowCache.current.get(el.id);
     if (cached && cached.el === el && cached.settings === settings && cached.half === half && cached.selected === selected &&
         cached.selectMode === selectMode && cached.position === position && cached.revColor === revColor &&
-        cached.contdSuffix === contdSuffix && cached.numbered === numbered && cached.left === left && cached.right === right) {
+        cached.contdSuffix === contdSuffix && cached.numbered === numbered && cached.left === left && cached.right === right &&
+        cached.focus === blockFocus && cached.translation === translation) {
       return cached.node;
     }
     const handlers = blockHandlers(el.id);
@@ -1048,6 +1056,8 @@ export function Editor() {
         revColor={revColor}
         sceneNumber={numbered ? { left, right } : undefined}
         contdSuffix={contdSuffix}
+        focus={blockFocus}
+        translation={translation}
         innerRef={handlers.innerRef}
         onInput={handlers.onInput}
         onKeyDown={handlers.onKeyDown}
@@ -1060,7 +1070,7 @@ export function Editor() {
       />
       </div>
     );
-    rowCache.current.set(el.id, { el, settings, half, selected, selectMode, position, revColor, contdSuffix, numbered, left, right, node });
+    rowCache.current.set(el.id, { el, settings, half, selected, selectMode, position, revColor, contdSuffix, numbered, left, right, focus: blockFocus, translation, node });
     return node;
   }
 }
