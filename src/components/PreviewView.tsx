@@ -211,7 +211,8 @@ function PlacedBlock({ placed: p, settings, lineHeightPx, revMap, sceneNo }: { p
     <div className="preview__placed" style={{ paddingTop: skip || p.kind === 'dual' ? 0 : p.spaceBefore * lineHeightPx }}>
       {p.contd ? <div className="sc-contd" style={{ height: lineHeightPx, lineHeight: `${lineHeightPx}px` }}>{p.contd}</div> : null}
       {p.lines === undefined ? block : (
-        <div className="preview__line-window" style={{ height: p.lines * lineHeightPx, overflow: 'hidden' }}>
+        // 只裁上下：修订色条画在正文左边一点，左右也裁就会被切掉。
+        <div className="preview__line-window" style={{ height: p.lines * lineHeightPx, overflow: 'visible clip' }}>
           <div style={{ transform: skip ? `translateY(${-skip * lineHeightPx}px)` : undefined }}>
             {block}
           </div>
