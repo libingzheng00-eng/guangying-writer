@@ -177,9 +177,10 @@
   .app-shell[data-theme] .cards .card__heading { color: var(--muted); }
   .app-shell[data-theme] .cards .card__no { color: var(--muted); background: color-mix(in srgb, var(--panel) 65%, transparent); }
 
-  /* 色块、移至菜单只在悬停、键盘聚焦或选中时出现；控件仍可用 Tab 到达。 */
-  .app-shell[data-theme] .cards .card .card__footer > :is(select, .btn) { opacity: 0; transition: opacity .12s ease; }
-  .app-shell[data-theme] .cards .card:is(:hover, :focus-within, .is-selected) .card__footer > :is(select, .btn) { opacity: 1; }
+  /* 移至菜单、正文按钮只在悬停、键盘聚焦或选中时出现；控件仍可用 Tab 到达。
+     平时把颜色设成透明而不用 opacity：每张卡两个 opacity 会各占一个合成层，一百多张卡滚动时每一帧都要重排图层。 */
+  .app-shell[data-theme] .cards .card .card__footer > :is(select, .btn) { transition: color .12s ease, background-color .12s ease, border-color .12s ease; }
+  .app-shell[data-theme] .cards .card:not(:hover, :focus-within, .is-selected) .card__footer > :is(select, .btn) { color: transparent; background-color: transparent; border-color: transparent; }
   .app-shell[data-theme] .cards .card__select { opacity: .45; }
   .app-shell[data-theme] .cards .card:is(:hover, :focus-within, .is-selected) .card__select { opacity: 1; }
   .app-shell[data-theme] .cards .card__footer select { background: var(--control-bg); color: var(--text); border-color: var(--border); }

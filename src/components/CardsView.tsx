@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
-import { deriveScenes, newElement } from '../model/project';
+import { newElement } from '../model/project';
 import { CARD_COLORS } from '../model/elements';
 import { storyboardPageCounts, type StoryboardPlacement } from '../model/storyboard';
+import type { Scene } from '../model/types';
 import { usePagination } from '../hooks/PaginationProvider';
+import { useSceneList } from '../hooks/useSceneList';
+import { useStableActions } from '../hooks/useStableActions';
 import { safeDisplayColor } from '../utils/displayValues';
 import { SCENE_REVIEW_LABELS } from './SceneReviewFields';
 import { RichNoteField } from './RichNoteField';
@@ -42,20 +45,24 @@ export function CardsView() {
     anchor.current = null; dragRef.current = null; setDrag(null); setOver(null); setDropTarget(null);
   }, [documentEpoch]);
 
-  const scenes = useMemo(() => deriveScenes(project), [project]);
+  const scenes = useSceneList(project);
   const grouped = useMemo(() => {
-    const map = new Map<string, typeof scenes>();
+    const map = new Map<string, Scene[]>();
     project.acts.forEach((a) => map.set(a.id, []));
-    const other: typeof scenes = [];
+    const other: Scene[] = [];
     scenes.forEach((s) => {
       if (s.actId && map.has(s.actId)) map.get(s.actId)!.push(s);
       else other.push(s);
     });
     return { map, other };
   }, [scenes, project.acts]);
-  const pageCounts = useMemo(() => storyboardPageCounts(project, pagination.pages), [project, pagination.pages]);
+  // 页数只看正文、归幕和排版结果；写简介、改颜色时不必把每一页再数一遍。
+  const actOfScene = scenes.map(scene => `${scene.elementId}:${scene.actId || ''}`).join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pageCounts = useMemo(() => storyboardPageCounts(project, pagination.pages), [project.elements, project.acts, actOfScene, pagination.pages]);
   const pagesReady = pagination.readyKey === `${version}:${project.settings.paper}`;
   const selectedIds = selected.filter(id => scenes.some(scene => scene.elementId === id));
+  const selectedSet = new Set(selectedIds);
   const visibleOrder = (displayOrder === 'script' ? scenes : [...(collapsed.includes('') ? [] : grouped.other), ...project.acts.flatMap(act => collapsed.includes(act.id) ? [] : grouped.map.get(act.id) || [])])
     .map(scene => scene.elementId);
   const select = (id: string, range: boolean) => {
@@ -77,7 +84,7 @@ export function CardsView() {
     setCollapsed(prev => prev.filter(id => id !== (actId || '')));
     clearDrag();
   };
-  const moveOptions = <><option value="">移至…</option><option value="__ungrouped__">未归幕（保留正文位置）</option>{project.acts.map(act => <option key={act.id} value={act.id}>{act.title}</option>)}</>;
+  const moveOptions = useMemo(() => <><option value="">移至…</option><option value="__ungrouped__">未归幕（保留正文位置）</option>{project.acts.map(act => <option key={act.id} value={act.id}>{act.title}</option>)}</>, [project.acts]);
 
   const jump = (elementId: string) => {
     requestFocus(elementId, 'start', 'start');
@@ -88,7 +95,29 @@ export function CardsView() {
     if (dragRef.current) move(dragRef.current.ids, actId, placement);
   };
 
-  const renderSection = (actId: string | null, title: string, list: typeof scenes, color?: string) => (
+  const cardActions = useStableActions<CardActions>({
+    select,
+    jump,
+    moveTo: (sceneId, value) => move([sceneId], value === '__ungrouped__' ? null : value),
+    isDragging: () => !!dragRef.current,
+    beginDrag: (sceneId) => {
+      const next = { elementId: sceneId, ids: selectedIds.includes(sceneId) ? selectedIds : [sceneId] };
+      dragRef.current = next; setDrag(next);
+    },
+    endDrag: clearDrag,
+    dragOver: (sceneId, actId, edge) => {
+      if (!dragRef.current) return;
+      setDropTarget(actId || '__ungrouped__');
+      const next = actId && !dragRef.current.ids.includes(sceneId) ? { targetId: sceneId, edge } : null;
+      // 指针在同一半边移动时落点没有变，不必重画。
+      setOver(previous => previous?.targetId === next?.targetId && previous?.edge === next?.edge ? previous : next);
+    },
+    dropAt: (sceneId, actId, edge) => dropInSection(actId, actId ? { targetId: sceneId, edge } : undefined),
+    changeSynopsis: (sceneId, synopsis) => updateSceneMeta(sceneId, { synopsis }),
+    changeTitle: (sceneId, value) => updateSceneMeta(sceneId, { title: value }),
+  });
+
+  const renderSection = (actId: string | null, title: string, list: Scene[], color?: string) => (
     <section
       key={actId || '__ungrouped__'}
       data-act-id={actId || ''}
@@ -149,26 +178,12 @@ export function CardsView() {
           <Card
             key={s.elementId}
             scene={s}
-            drag={drag}
-            over={over}
-            selected={selectedIds.includes(s.elementId)}
-            onSelect={(range) => select(s.elementId, range)}
+            actId={actId}
+            dragging={drag?.elementId === s.elementId}
+            insert={over?.targetId === s.elementId ? over.edge : null}
+            selected={selectedSet.has(s.elementId)}
             moveOptions={moveOptions}
-            onMove={(value) => move([s.elementId], value === '__ungrouped__' ? null : value)}
-            onDragStart={() => {
-              const next = { elementId: s.elementId, ids: selectedIds.includes(s.elementId) ? selectedIds : [s.elementId] };
-              dragRef.current = next; setDrag(next);
-            }}
-            onDragEnd={clearDrag}
-            onDragOver={(edge) => {
-              if (!dragRef.current) return;
-              setDropTarget(actId || '__ungrouped__');
-              setOver(actId && !dragRef.current.ids.includes(s.elementId) ? { targetId: s.elementId, edge } : null);
-            }}
-            onDropAt={(edge) => dropInSection(actId, actId ? { targetId: s.elementId, edge } : undefined)}
-            onJump={() => jump(s.elementId)}
-            onSynopsis={(v) => updateSceneMeta(s.elementId, { synopsis: v })}
-            onTitle={(v) => updateSceneMeta(s.elementId, { title: v })}
+            actions={cardActions}
           />
         ))}
         {!list.length ? <div className="cards__empty">{actId ? `拖动场景到这里，归入「${title}」` : '把场景暂放这里 · 拖回时保留正文位置'}</div> : null}
@@ -256,89 +271,94 @@ export function CardsView() {
   );
 }
 
-interface CardProps {
-  scene: ReturnType<typeof deriveScenes>[number];
-  drag: DragState;
-  over: StoryboardPlacement | null;
-  selected: boolean;
-  onSelect: (range: boolean) => void;
-  moveOptions: React.ReactNode;
-  onMove: (actId: string) => void;
-  onDragStart: () => void;
-  onDragEnd: () => void;
-  onDragOver: (edge: 'before' | 'after') => void;
-  onDropAt: (edge: 'before' | 'after') => void;
-  onJump: () => void;
-  onSynopsis: (v: string) => void;
-  onTitle: (v: string) => void;
+/** 卡片上的操作；整组回调身份固定，只有卡片自己的内容变了才重画。 */
+interface CardActions extends Record<string, (...args: never[]) => unknown> {
+  select: (sceneId: string, range: boolean) => void;
+  jump: (sceneId: string) => void;
+  moveTo: (sceneId: string, actId: string) => void;
+  isDragging: () => boolean;
+  beginDrag: (sceneId: string) => void;
+  endDrag: () => void;
+  dragOver: (sceneId: string, actId: string | null, edge: 'before' | 'after') => void;
+  dropAt: (sceneId: string, actId: string | null, edge: 'before' | 'after') => void;
+  changeSynopsis: (sceneId: string, synopsis: string) => void;
+  changeTitle: (sceneId: string, title: string) => void;
 }
 
-function Card(p: CardProps) {
-  const { scene } = p;
-  const dragging = useRef(false);
+interface CardProps {
+  scene: Scene;
+  /** 这张卡片所在的分组；null 是未归幕。 */
+  actId: string | null;
+  dragging: boolean;
+  /** 松手会插在这张卡片的哪一侧 */
+  insert: 'before' | 'after' | null;
+  selected: boolean;
+  moveOptions: React.ReactNode;
+  actions: CardActions;
+}
+
+const Card = memo(function Card({ scene, actId, dragging, insert, selected, moveOptions, actions }: CardProps) {
+  const id = scene.elementId;
   const [noteHover, setNoteHover] = useState(false);
-  const isDragging = p.drag?.elementId === scene.elementId;
-  const edgeAt = (e: React.DragEvent<HTMLDivElement>) =>
-    e.clientX < e.currentTarget.getBoundingClientRect().left + e.currentTarget.getBoundingClientRect().width / 2 ? 'before' : 'after';
+  const edgeAt = (e: React.DragEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return e.clientX < box.left + box.width / 2 ? 'before' : 'after';
+  };
   return (
     <div
-      className={`card ${p.over?.targetId === scene.elementId && !isDragging ? `is-insert-${p.over.edge}` : ''} ${isDragging ? 'is-dragging' : ''} ${p.selected ? 'is-selected' : ''} ${
+      className={`card ${insert && !dragging ? `is-insert-${insert}` : ''} ${dragging ? 'is-dragging' : ''} ${selected ? 'is-selected' : ''} ${
         scene.omit ? 'is-omit' : ''
       }`}
-      data-scene-id={scene.elementId}
+      data-scene-id={id}
       style={{ backgroundColor: safeDisplayColor(scene.color) }}
       draggable={!noteHover}
       onDragStart={(e) => {
         if ((e.target as HTMLElement).closest('button, select, .scene-review')) { e.preventDefault(); return; }
-        dragging.current = true;
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', scene.elementId);
-        p.onDragStart();
+        e.dataTransfer.setData('text/plain', id);
+        actions.beginDrag(id);
       }}
-      onDragEnd={() => {
-        dragging.current = false;
-        p.onDragEnd();
-      }}
+      onDragEnd={() => actions.endDrag()}
       onDragOver={(e) => {
-        if (!p.drag) return;
+        if (!actions.isDragging()) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
-        p.onDragOver(edgeAt(e));
+        actions.dragOver(id, actId, edgeAt(e));
       }}
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        p.onDropAt(edgeAt(e));
+        actions.dropAt(id, actId, edgeAt(e));
       }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest('textarea, input, button, select')) return;
-        if (e.shiftKey || e.metaKey || e.ctrlKey) { p.onSelect(e.shiftKey); return; }
-        p.onJump();
+        if (e.shiftKey || e.metaKey || e.ctrlKey) { actions.select(id, e.shiftKey); return; }
+        actions.jump(id);
       }}
     >
       <div className="card__head">
-        <input type="checkbox" className="card__select" aria-label={`选择第 ${scene.number} 场`} checked={p.selected}
-          onClick={e => { e.stopPropagation(); p.onSelect(e.shiftKey); }} onChange={() => {}} />
+        <input type="checkbox" className="card__select" aria-label={`选择第 ${scene.number} 场`} checked={selected}
+          onClick={e => { e.stopPropagation(); actions.select(id, e.shiftKey); }} onChange={() => {}} />
         <span className="card__no" draggable title="拖动整场：可移入任意幕或未归幕">{scene.number}</span>
         <input
           className="card__title"
           value={scene.title}
           placeholder={scene.heading || '场景标题'}
           aria-label={`第 ${scene.number} 场卡片标题`}
-          onChange={(e) => p.onTitle(e.target.value)}
+          onChange={(e) => actions.changeTitle(id, e.target.value)}
         />
         {scene.revisionStatus && <span className={`card__status is-${scene.revisionStatus}`}>{SCENE_REVIEW_LABELS[scene.revisionStatus]}</span>}
       </div>
       {/* 在简介里选字时暂停整卡拖动，否则浏览器会把选字当成拖卡。 */}
       <div className="card__synopsis-wrap" onMouseEnter={() => setNoteHover(true)} onMouseLeave={() => setNoteHover(false)}>
-        <RichNoteField className="card__synopsis" label={`第 ${scene.number} 场简介`} placeholder="这一场发生了什么？" value={scene.synopsis} onChange={p.onSynopsis} stopPointer />
+        <RichNoteField className="card__synopsis" label={`第 ${scene.number} 场简介`} placeholder="这一场发生了什么？" value={scene.synopsis} onChange={(synopsis) => actions.changeSynopsis(id, synopsis)} stopPointer />
       </div>
       <div className="card__footer" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
         <span className="card__heading" title={scene.heading}>{scene.heading || '未命名场景'}</span>
-        <select aria-label={`移动第 ${scene.number} 场`} value="" onChange={e => { if (e.target.value) p.onMove(e.target.value); }}>{p.moveOptions}</select>
-        <button className="btn btn--ghost" title="跳转到该场正文" onClick={p.onJump}>正文 ↗</button>
+        <select aria-label={`移动第 ${scene.number} 场`} value="" onChange={e => { if (e.target.value) actions.moveTo(id, e.target.value); }}>{moveOptions}</select>
+        <button className="btn btn--ghost" title="跳转到该场正文" onClick={() => actions.jump(id)}>正文 ↗</button>
       </div>
     </div>
   );
-}
+});

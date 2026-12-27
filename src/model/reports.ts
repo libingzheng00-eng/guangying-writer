@@ -1,6 +1,7 @@
 import type { ScriptProject } from './types';
 import { deriveScenes, normalizeName } from './project';
-import { countWords, plain } from '../utils/text';
+import { plain } from '../utils/text';
+import { hanCountOf, plainOf, wordsOf } from './textCache';
 
 type ReportPage = { items: { elements: { id: string }[] }[] };
 export interface ReportCharacter {
@@ -39,12 +40,12 @@ export function buildReport(project: ScriptProject, pages?: ReportPage[]) {
     const active = all.filter(e => eligible.has(e.id));
     for (const el of active) sceneFor.set(el.id, s.elementId);
     return {
-      id: s.elementId, number: s.number, heading: s.heading, words: active.reduce((n, e) => n + countWords(e.text), 0),
-      dialogueWords: active.filter(e => e.type === 'dialogue').reduce((n, e) => n + countWords(e.text), 0),
-      actionWords: active.filter(e => e.type === 'action').reduce((n, e) => n + countWords(e.text), 0),
+      id: s.elementId, number: s.number, heading: s.heading, words: active.reduce((n, e) => n + wordsOf(e), 0),
+      dialogueWords: active.filter(e => e.type === 'dialogue').reduce((n, e) => n + wordsOf(e), 0),
+      actionWords: active.filter(e => e.type === 'action').reduce((n, e) => n + wordsOf(e), 0),
       characters: [] as string[], actId: s.actId && actIds.has(s.actId) ? s.actId : '',
-      notes: all.filter(e => e.type === 'note' && !e.omit && plain(e.text).trim()).length,
-      empty: !active.some(e => e.type !== 'scene_heading' && e.type !== 'act' && plain(e.text).trim()),
+      notes: all.filter(e => e.type === 'note' && !e.omit && plainOf(e).trim()).length,
+      empty: !active.some(e => e.type !== 'scene_heading' && e.type !== 'act' && plainOf(e).trim()),
       missingSynopsis: !plain(s.synopsis).trim(), ...parseSceneHeading(s.heading), pages: pages ? 0 : null as number | null,
     };
   });
@@ -67,7 +68,7 @@ export function buildReport(project: ScriptProject, pages?: ReportPage[]) {
         const scene = sceneMap.get(sceneId)!;
         if (!scene.characters.includes(name)) scene.characters.push(name);
       }
-    } else if (el.type === 'dialogue') { if (current) current.words += countWords(el.text); }
+    } else if (el.type === 'dialogue') { if (current) current.words += wordsOf(el); }
     else if (el.type !== 'parenthetical') current = undefined;
   }
   let bodyPages: number | null = pages ? 0 : null;
@@ -76,7 +77,7 @@ export function buildReport(project: ScriptProject, pages?: ReportPage[]) {
     if (ids.length) bodyPages!++;
     for (const id of new Set(ids.map(id => sceneFor.get(id)).filter((id): id is string => !!id))) sceneMap.get(id)!.pages!++;
   }
-  const words = elements.reduce((n, e) => n + countWords(e.text), 0);
+  const words = elements.reduce((n, e) => n + wordsOf(e), 0);
   const elementCounts: Record<string, number> = {};
   for (const el of elements) elementCounts[el.type] = (elementCounts[el.type] || 0) + 1;
   const groups = [{ id: '', title: '未归幕' }, ...project.acts];
@@ -91,12 +92,12 @@ export function buildReport(project: ScriptProject, pages?: ReportPage[]) {
   };
   const speed = project.settings.wordsPerMinute;
   return {
-    words, cjk: elements.reduce((n, e) => n + (plain(e.text).match(/[\u4e00-\u9fff]/g)?.length || 0), 0),
-    dialogueWords: elements.filter(e => e.type === 'dialogue').reduce((n, e) => n + countWords(e.text), 0),
-    actionWords: elements.filter(e => e.type === 'action').reduce((n, e) => n + countWords(e.text), 0),
+    words, cjk: elements.reduce((n, e) => n + hanCountOf(e), 0),
+    dialogueWords: elements.filter(e => e.type === 'dialogue').reduce((n, e) => n + wordsOf(e), 0),
+    actionWords: elements.filter(e => e.type === 'action').reduce((n, e) => n + wordsOf(e), 0),
     elementCounts, elementTotal: elements.length, pages: bodyPages,
     readingSeconds: Math.round(words / (Number.isFinite(speed) && speed > 0 ? speed : 300) * 60),
-    unscopedWords: elements.filter(e => !sceneFor.has(e.id)).reduce((n, e) => n + countWords(e.text), 0),
+    unscopedWords: elements.filter(e => !sceneFor.has(e.id)).reduce((n, e) => n + wordsOf(e), 0),
     scenes, acts, characters: [...people.values()].sort((a, b) => b.words - a.words || b.lines - a.lines),
     locations: counts('location'), settings: counts('setting'), times: counts('time'),
   };

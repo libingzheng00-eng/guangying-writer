@@ -2,7 +2,7 @@
  * 通用修改（mutate）用的草稿复制与结构共享。
  *
  * - draftCopy：只复制对象和数组的外壳；字符串（包括图片 data URL）按值共享，
- *   不再每次把整个工程 JSON 序列化再解析一遍。
+ *   不再每次把整个工程 JSON 序列化再解析一遍。draftCopyLazily 连正文也等读到才复制。
  * - keepUnchanged：改完以后，把内容没有变化的部分换回原来的对象。
  *   撤销历史只多保存真正改动的段落，没改的段落、图片、设置都与上一步共用；
  *   写作页也只重画改动过的段落。
@@ -48,6 +48,42 @@ export function draftCopy<T>(value: T): T {
     return out as T;
   }
   return value;
+}
+
+/**
+ * 与 draftCopy 相同，但 lazyKey 这一项等修改函数真的读到时才复制。
+ * 写卡片简介、拖卡片、改设置时根本不看正文，几千段正文就不必每次复制、再逐段比对。
+ * 修改函数返回后必须调用 settle，把这一项变回普通字段（没读过就仍是原来的对象）。
+ */
+export function draftCopyLazily<T extends object>(value: T, lazyKey: keyof T & string): { draft: T; settle: () => void } {
+  const source = value as Plain;
+  const out: Plain = {};
+  let current = source[lazyKey];
+  let copied = false;
+  for (const key of Object.keys(source)) {
+    if (key === lazyKey) {
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => { if (!copied) { copied = true; current = draftCopy(current); } return current; },
+        set: (next: unknown) => { copied = true; current = next; },
+      });
+      continue;
+    }
+    const item = source[key];
+    if (item === undefined || typeof item === 'function') continue;
+    assign(out, key, draftCopy(item));
+  }
+  drafts.add(out);
+  return {
+    draft: out as T,
+    settle: () => {
+      // 修改函数可能已经整项删掉它；那时不再放回来。
+      if (Object.prototype.hasOwnProperty.call(out, lazyKey)) {
+        Object.defineProperty(out, lazyKey, { value: current, enumerable: true, writable: true, configurable: true });
+      }
+    },
+  };
 }
 
 /** 把 next 里与 prev 内容相同的部分换回 prev 的对象；整体相同时直接返回 prev。 */
