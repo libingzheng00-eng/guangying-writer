@@ -115,6 +115,9 @@ export function paginateMeasured(
   let curH = 0;
   let curRev: string | null = null;
   let prevPageLastCharacter: string | null = null;
+  // 每换一页都要反查最后说话的人；先按段落 ID 记一遍位置，长剧本不必每页从头找。
+  const firstIndexById = new Map<string, number>();
+  project.elements.forEach((element, index) => { if (!firstIndexById.has(element.id)) firstIndexById.set(element.id, index); });
   // 锁页：锁定时每页起头的段落在这里强制换页；记下每页由哪个锁定页起头，最后算页码。
   const lock = project.pageLock;
   const anchorIndex = new Map<string, number>();
@@ -127,7 +130,7 @@ export function paginateMeasured(
     prevPageLastCharacter = null;
     for (let i = cur.length - 1; i >= 0 && !prevPageLastCharacter; i -= 1) {
       const dialogue = [...cur[i].elements].reverse().find((e) => e.type === 'dialogue');
-      if (dialogue) prevPageLastCharacter = characterForDialogue(project, dialogue.id);
+      if (dialogue) prevPageLastCharacter = characterForDialogue(project, dialogue.id, firstIndexById);
     }
     pages.push({ index: pages.length, items: cur, revColor: curRev });
     pageAnchors.push(curAnchor);
@@ -180,7 +183,7 @@ export function paginateMeasured(
       const rest = totalLines - start;
       let margin = start ? 0 : mtLines;
       let contd = start && isDialogue && project.settings.showContd
-        ? contdLabelFor(item, project, prevPageLastCharacter) : undefined;
+        ? contdLabelFor(item, project, prevPageLastCharacter, firstIndexById) : undefined;
       const availableLines = Math.max(0, Math.floor((contentHeightPx - curH) / lineHeightPx + 1e-7));
       const continuationLines = contd ? 1 : 0;
       let take = rest;

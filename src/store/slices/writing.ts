@@ -1,4 +1,4 @@
-import type { SceneMeta, ScriptElement } from '../../model/types';
+import type { ScriptElement, ScriptProject } from '../../model/types';
 import { newElement } from '../../model/project';
 import { dualAfterEnter } from '../../model/flow';
 import { searchText, replaceTextRanges } from '../../model/search';
@@ -14,34 +14,44 @@ import { resetCoalesce, projectChange, makeReviewChange } from '../history';
 /** 正文编辑：段落增删改、分段、替换、快捷输入、多选删除、人物改名与工程设置。 */
 export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreState> => {
   const reviewChange = makeReviewChange(set, get);
+  /**
+   * 回车、Tab、退格合并、新增一段：每次只动一两段，和 setText 一样只复制段落列表、换掉改动的段落，
+   * 其余段落、卡片、图片、设置都原样共用。通用 mutate 要先把整部剧本复制一遍再逐段比对，长剧本上每次回车都要多等。
+   * 调用方必须传入新的段落列表，不能改动原来的段落对象（撤销历史还在用它们）。
+   */
+  const changeElements = (elements: ScriptElement[], extra?: Partial<ScriptProject>) => {
+    const state = get();
+    set(projectChange(state, { ...state.project, ...extra, elements }));
+  };
   return {
     insertAfter: (id, type = 'action', text = '') => {
       const el = newElement(type, text);
-      get().mutate((p) => {
-        const idx = id ? p.elements.findIndex((e) => e.id === id) : -1;
-        const at = idx < 0 ? p.elements.length : idx + 1;
-        p.elements.splice(at, 0, el);
-      });
+      const elements = get().project.elements.slice();
+      const idx = id ? elements.findIndex((e) => e.id === id) : -1;
+      elements.splice(idx < 0 ? elements.length : idx + 1, 0, el);
+      changeElements(elements);
       get().requestFocus(el.id, 'end');
       return el.id;
     },
 
     splitBlock: (id, before, after, nextType) => {
       const nid = uid('el');
-      get().mutate((p) => {
-        const idx = p.elements.findIndex((e) => e.id === id);
-        if (idx < 0) return;
-        const cur = p.elements[idx];
-        cur.text = before;
+      const elements = get().project.elements.slice();
+      const idx = elements.findIndex((e) => e.id === id);
+      if (idx < 0) resetCoalesce();
+      else {
+        const cur = elements[idx];
         const next: ScriptElement = { id: nid, type: nextType, text: after };
         const d = dualAfterEnter(cur, nextType);
         if (d.dual) {
           next.dual = d.dual;
           next.dualGroup = cur.dualGroup || uid('dg');
-          cur.dualGroup = next.dualGroup;
         }
-        p.elements.splice(idx + 1, 0, next);
-      });
+        const dualGroup = next.dualGroup ?? cur.dualGroup;
+        if (cur.text !== before || cur.dualGroup !== dualGroup) elements[idx] = { ...cur, text: before, ...(dualGroup ? { dualGroup } : {}) };
+        elements.splice(idx + 1, 0, next);
+        changeElements(elements);
+      }
       get().requestFocus(nid, 'start');
       return nid;
     },
@@ -110,15 +120,23 @@ export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreS
     },
 
     setType: (id, type) => {
-      get().mutate((p) => {
-        const el = p.elements.find((e) => e.id === id);
-        if (!el) return;
-        el.type = type;
-        if (type !== 'character' && type !== 'parenthetical' && type !== 'dialogue') {
-          delete el.dual;
-          delete el.dualGroup;
-        }
-      });
+      const elements = get().project.elements.slice();
+      const index = elements.findIndex((e) => e.id === id);
+      const current = elements[index];
+      const leavesDual = !!current && type !== 'character' && type !== 'parenthetical' && type !== 'dialogue' &&
+        (current.dual !== undefined || current.dualGroup !== undefined);
+      if (!current || (current.type === type && !leavesDual)) {
+        // 与 mutate 的 no-op 一致：没有实际变化就不产生撤销点，只切断合并窗口。
+        resetCoalesce();
+        return;
+      }
+      const next: ScriptElement = { ...current, type };
+      if (leavesDual) {
+        delete next.dual;
+        delete next.dualGroup;
+      }
+      elements[index] = next;
+      changeElements(elements);
     },
 
     setText: (id, text) => {
@@ -185,18 +203,23 @@ export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreS
       if (idx <= 0) return null;
       const prev = project.elements[idx - 1];
       const offset = searchText(prev.text).length;
-      const removedAssociations = new Set([
-        id,
-        ...project.sceneMeta.filter(meta => meta.elementId === id).map(meta => meta.id),
-      ]);
-      get().mutate((p) => {
-        const a = p.elements[idx - 1];
-        const b = p.elements[idx];
-        a.text = a.text + b.text;
-        p.elements.splice(idx, 1);
-        p.sceneMeta = p.sceneMeta.filter(meta => meta.elementId !== id);
-        p.beats.forEach(beat => { if (beat.sceneId && removedAssociations.has(beat.sceneId)) delete beat.sceneId; });
-        p.boardLinks = filterBoardLinksToKeep(p.boardLinks || [], removedAssociations);
+      const metas = project.sceneMeta.filter(meta => meta.elementId === id);
+      const removedAssociations = new Set([id, ...metas.map(meta => meta.id)]);
+      const elements = project.elements.slice();
+      const merged = prev.text + project.elements[idx].text;
+      elements.splice(idx - 1, 2, merged === prev.text ? prev : { ...prev, text: merged });
+      // 被并掉的是场次标题时，它的场景资料、素材归属和连线一起清理；没有关联就原样共用。
+      const links = project.boardLinks || [];
+      const keptLinks = links.length ? filterBoardLinksToKeep(links, removedAssociations) : links;
+      changeElements(elements, {
+        ...(metas.length ? { sceneMeta: project.sceneMeta.filter(meta => meta.elementId !== id) } : {}),
+        ...(project.beats.some(beat => beat.sceneId && removedAssociations.has(beat.sceneId)) ? {
+          beats: project.beats.map(beat => {
+            if (!beat.sceneId || !removedAssociations.has(beat.sceneId)) return beat;
+            const next = { ...beat }; delete next.sceneId; return next;
+          }),
+        } : {}),
+        ...(keptLinks.length !== links.length ? { boardLinks: keptLinks } : {}),
       });
       get().requestFocus(prev.id, offset);
       return { id: prev.id, offset };
@@ -306,7 +329,6 @@ export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreS
     updateSettings: (patch) => {
       get().mutate((p) => {
         Object.assign(p.settings, patch);
-        p.settings.indent = p.settings.indent; // 保持引用
       });
     },
 

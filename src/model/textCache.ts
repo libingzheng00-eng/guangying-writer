@@ -13,12 +13,13 @@ interface Derived {
   words?: number;
   han?: number;
   compact?: number;
+  cue?: { name: string; written: boolean };
 }
 
 const cache = new WeakMap<object, Derived>();
 
 function derived(element: { text: string }): Derived {
-  const html = element.text || '';
+  const html = typeof element.text === 'string' ? element.text : String(element.text ?? '');
   let entry = cache.get(element);
   if (!entry || entry.html !== html) {
     entry = { html, plain: plain(html) };
@@ -48,4 +49,16 @@ export function hanCountOf(element: { text: string }): number {
 export function compactLengthOf(element: { text: string }): number {
   const entry = derived(element);
   return entry.compact ??= entry.plain.replace(/\s/g, '').length;
+}
+
+/**
+ * 「同人物续说」判定用的人物名：去掉行内标记、括号注记和结尾冒号。
+ * written 表示作者已经自己写了 (CONT'D)，不再追加。
+ */
+export function cueNameOf(element: { text: string }): { name: string; written: boolean } {
+  const entry = derived(element);
+  return entry.cue ??= {
+    name: entry.plain.replace(/[（(][^）)]*[）)]/g, '').replace(/[:：]\s*$/, '').trim(),
+    written: /CONT\s*['’]?\s*D\)?/i.test(entry.html),
+  };
 }
