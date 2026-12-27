@@ -316,6 +316,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     beforeReplace.current?.();
     store.getState().newProject();
     activate.current?.();
+    // 新稿直接可写：光标放进第一行，不用再点一下，立刻打的字也不会丢。
+    const first = store.getState().project.elements[0];
+    if (first) store.getState().requestFocus(first.id, 'start');
     notify('已新建剧本');
     return true;
   }, [store]);
