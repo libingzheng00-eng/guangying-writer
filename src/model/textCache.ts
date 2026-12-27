@@ -14,6 +14,7 @@ interface Derived {
   han?: number;
   compact?: number;
   cue?: { name: string; written: boolean };
+  hash?: string;
 }
 
 const cache = new WeakMap<object, Derived>();
@@ -61,4 +62,10 @@ export function cueNameOf(element: { text: string }): { name: string; written: b
     name: entry.plain.replace(/[（(][^）)]*[）)]/g, '').replace(/[:：]\s*$/, '').trim(),
     written: /CONT\s*['’]?\s*D\)?/i.test(entry.html),
   };
+}
+
+/** 任何只由正文决定、算一次就够的短字符串（目前是双语对照的原文指纹）。 */
+export function hashOf(element: { text: string }, compute: (html: string) => string): string {
+  const entry = derived(element);
+  return entry.hash ??= compute(entry.html);
 }

@@ -8,21 +8,13 @@ import { clampTargetPages } from '../../model/progress';
 import { saveCharacterProfile } from '../../model/characterActions';
 import { filterBoardLinksToKeep } from '../../model/selection';
 import type { StoreState, ReplaceMatch, SetState, GetState } from '../types';
-import { resetCoalesce, projectChange, makeReviewChange } from '../history';
+import { resetCoalesce, elementsChange, projectChange, makeReviewChange } from '../history';
 
 
 /** 正文编辑：段落增删改、分段、替换、快捷输入、多选删除、人物改名与工程设置。 */
 export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreState> => {
   const reviewChange = makeReviewChange(set, get);
-  /**
-   * 回车、Tab、退格合并、新增一段：每次只动一两段，和 setText 一样只复制段落列表、换掉改动的段落，
-   * 其余段落、卡片、图片、设置都原样共用。通用 mutate 要先把整部剧本复制一遍再逐段比对，长剧本上每次回车都要多等。
-   * 调用方必须传入新的段落列表，不能改动原来的段落对象（撤销历史还在用它们）。
-   */
-  const changeElements = (elements: ScriptElement[], extra?: Partial<ScriptProject>) => {
-    const state = get();
-    set(projectChange(state, { ...state.project, ...extra, elements }));
-  };
+  const changeElements = (elements: ScriptElement[], extra?: Partial<ScriptProject>) => set(elementsChange(get(), elements, extra));
   return {
     insertAfter: (id, type = 'action', text = '') => {
       const el = newElement(type, text);

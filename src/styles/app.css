@@ -1115,6 +1115,11 @@ textarea {
   zoom: var(--zoom, 1);
   overflow: hidden;
 }
+/* 画面外的页先不排版、不绘制，长剧本切到预览和缩放都不必等全部页面。每页有固定宽高，滚动条长度不受影响。
+   导出 PDF 要冻结完整排版，所以导出时关掉（data-exporting）；打印也不启用。 */
+@media screen {
+  .preview:not([data-exporting]) .preview__page { content-visibility: auto; }
+}
 /* 预览页内的剧本文字强制深色，避免继承暗色主题导致白底浅字（PDF 空白） */
 .preview__page .sc-el {
   color: inherit;
