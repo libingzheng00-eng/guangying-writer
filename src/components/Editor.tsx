@@ -999,7 +999,7 @@ export function Editor() {
         <WritingMaterialCards cards={writingMaterials} onUpdate={updateBeat} onMove={moveBeat} onDelete={deleteBeat} />
         {activeAltElement ? <AltDialogueBar el={activeAltElement} scrollRef={scrollRef} /> : null}
         {settings.indent && project.titlePage.show ? <TitlePageCard /> : null}
-        <div className="script-flow" ref={contentRef} style={columnStyle}>
+        <div className="script-flow" ref={contentRef} style={columnStyle} data-selecting={selectMode || undefined}>
           {/* 写作页不画分页线（见 app.css「分页也不在稿纸中留虚线」），所以这里不再为每段生成隐藏的分页节点。 */}
           {items.map((item) => Array.isArray(item) ? (
             <div key={item[0].id} className="sc-dual-row">
@@ -1048,7 +1048,6 @@ export function Editor() {
       {selectMode && <input type="checkbox" aria-label={`选择第 ${position} 段`} checked={selected} onChange={() => {}} onClick={handlers.onSelectToggle} />}
       <EditableBlock
         key={el.id}
-        readOnly={selectMode}
         el={el}
         settings={settings}
         half={half}

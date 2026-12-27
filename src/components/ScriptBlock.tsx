@@ -134,7 +134,6 @@ export interface EditableBlockProps extends BlockProps {
   translation?: string;
   onInput?: (html: string, event: InputEvent) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
-  readOnly?: boolean;
   onFocus?: () => void;
   onClick?: (e: React.MouseEvent) => void;
   onPaste?: (e: React.ClipboardEvent<HTMLDivElement>) => void;
@@ -145,7 +144,7 @@ export interface EditableBlockProps extends BlockProps {
 
 /** 可编辑渲染（写作视图） */
 export const EditableBlock = memo(EditableBlockView, (a: EditableBlockProps, b: EditableBlockProps) =>
-  sameBlockProps(a, b) && a.selected === b.selected && a.readOnly === b.readOnly &&
+  sameBlockProps(a, b) && a.selected === b.selected &&
   a.focus === b.focus && a.translation === b.translation);
 
 function EditableBlockView(props: EditableBlockProps) {
@@ -178,7 +177,7 @@ function EditableBlockView(props: EditableBlockProps) {
   // mutate DOM and then be recorded as a fresh typing transaction.
   useEffect(() => {
     const node = localRef.current;
-    if (!node || props.readOnly) return;
+    if (!node) return;
     const history = (event: InputEvent) => {
       if (event.isComposing || !['historyUndo', 'historyRedo'].includes(event.inputType)) return;
       event.preventDefault();
@@ -186,7 +185,7 @@ function EditableBlockView(props: EditableBlockProps) {
     };
     node.addEventListener('beforeinput', history);
     return () => node.removeEventListener('beforeinput', history);
-  }, [el.type, sceneNumber?.left, sceneNumber?.right, props.readOnly]);
+  }, [el.type, sceneNumber?.left, sceneNumber?.right]);
 
   // 核心红线：聚焦不能阻止撤销/剪切/回车分段回写。正常输入的 DOM 已与
   // state 相同，不触碰它；仅外部不同值同步，并恢复当前文本选区，避免光标跳动。
@@ -211,7 +210,7 @@ function EditableBlockView(props: EditableBlockProps) {
     detachedSelectionRef.current = null;
     // 场号包装也可能由设置切换重建：只恢复真正丢到 body 的编辑焦点，
     // 不抢设置对话框、查找、工具栏或多选模式的焦点。
-    if (detached && detached.node !== node && !props.readOnly &&
+    if (detached && detached.node !== node &&
         (document.activeElement === document.body || document.activeElement === detached.node)) {
       const selection = window.getSelection();
       if (!selection) return;
@@ -327,7 +326,7 @@ function EditableBlockView(props: EditableBlockProps) {
       data-alts={el.alts?.length ? el.alts.length + 1 : undefined}
       data-tr={translation}
       style={blockStyle({ settings, half, revColor }, el)}
-      contentEditable={!props.readOnly}
+      contentEditable
       suppressContentEditableWarning
       spellCheck={false}
       data-placeholder={empty ? ELEMENT_META[el.type].placeholder : undefined}

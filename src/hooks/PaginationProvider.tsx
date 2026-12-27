@@ -285,14 +285,14 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
   const setPageCount = useStore((s) => s.setPageCount);
   // 显示译文会让每段变高，分页要跟着重算（预览里即对照版 PDF）。
   const shownTranslation = useStore((s) => s.shownTranslation);
-  const [result, setResult] = useState<PaginationResult>({
+  const [settled, setSettled] = useState<{ pages: PaginationResult; inputs: unknown[] | null }>({ pages: {
     pages: [],
     pageOf: {},
     breaks: [],
     lineHeightPx: 18,
     contentWidthPx: 500,
     contentHeightPx: 700,
-  });
+  }, inputs: null });
 
   const paperName = view === 'preview' ? 'A4' : project.settings.paper;
   const requestedKey = `${version}:${paperName}`;
@@ -313,11 +313,17 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
   const heights = useRef(new Map<string, MeasuredHeight>());
   const measuredLayout = useRef<MeasureLayout | null>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
-  /** 上一次分页用的正文、版式和锁页；都没变时（只改了卡片、颜色、译名）沿用那一次的结果。 */
-  const paginated = useRef<{ inputs: unknown[]; pages: PaginationResult } | null>(null);
   const [batch, setBatch] = useState<{ request: MeasureRequest; from: number } | null>(null);
 
+  // 决定分页的内容都没变时（只改了简介、卡片、颜色、幕），上一次的分页就是这一版的：
+  // 当场声明完成，不重新量，页数也不会闪一下“排版中”。
+  const inputs = paginationInputs(project, geo, shownTranslation);
+  const unchanged = !!settled.inputs && settled.inputs.every((value, index) => Object.is(value, inputs[index]));
+  const result = useMemo<PaginationResult>(() => unchanged ? { ...settled.pages, readyKey: requestedKey } : settled.pages,
+    [settled, unchanged, requestedKey]);
+
   useEffect(() => {
+    if (unchanged) return;
     let cancelled = false;
     // 停笔 180ms 后才开始量；期间又有改动就作废重来，已经量好的段落留着下次直接用。
     const timer = setTimeout(() => {
@@ -343,19 +349,16 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
       setBatch(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, requestedKey, geo, project.revisions, project.titlePage.show, project.settings.titlePageBreak, project.pageLock, shownTranslation]);
+  }, [unchanged, version, requestedKey, geo, project.revisions, project.titlePage.show, project.settings.titlePageBreak, project.pageLock, shownTranslation]);
 
   // 全部量完才分页，并声明这一版可以导出。读者的重画可以被输入打断。
   function finish(request: MeasureRequest) {
-    const { elements, settings, revisions, pageLock, titlePage } = request.project;
-    const inputs = [elements, settings, revisions, pageLock, titlePage.show, request.geo, measuredLayout.current];
-    const known = paginated.current;
-    // 锁场号会改动场号宽度而不改正文，所以只要有段落重新量过就重新分页。
-    const measured = known && !request.pending.length && known.inputs.every((value, index) => Object.is(value, inputs[index])) ? known.pages
-      : paginateMeasured(request.project,
-        new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
-    paginated.current = { inputs, pages: measured };
-    startTransition(() => setResult({ ...measured, readyKey: request.key }));
+    const measured = paginateMeasured(request.project,
+      new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
+    startTransition(() => setSettled({
+      pages: { ...measured, readyKey: request.key },
+      inputs: paginationInputs(request.project, request.geo, measuredLayout.current?.shownTranslation ?? null, measuredLayout.current?.pixelRatio),
+    }));
     setPageCount(measured.pages.length);
     // 删掉的段落不再保留高度；只在明显积累时清理。
     if (heights.current.size > request.items.length + 64) {
@@ -388,6 +391,11 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
       {children}
     </Ctx.Provider>
   );
+}
+
+/** 决定分页结果的全部内容。锁场号会改变场号宽度，换屏幕会改变字宽取整，都算在内。 */
+function paginationInputs(project: ScriptProject, geo: MeasureRequest['geo'], shownTranslation: string | null, pixelRatio = window.devicePixelRatio): unknown[] {
+  return [project.elements, project.settings, project.revisions, project.pageLock, project.sceneLock, project.titlePage.show, geo, shownTranslation, pixelRatio];
 }
 
 /** 这次分页需要哪些段落，其中哪些还没有量过。 */
