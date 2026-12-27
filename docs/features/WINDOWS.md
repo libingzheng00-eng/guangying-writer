@@ -38,7 +38,7 @@ node scripts/review-native.cjs --output (Join-Path $PWD 'release/windows/review-
 
 `npm run pack:win` 会先构建 renderer 再打包；`package-windows.cjs` 只接受 Windows x64，源码必须已提交且工作树干净，已有输出目录会拒绝覆盖。重试可传新的输出目录，例如 `node scripts/package-windows.cjs release/windows-candidate-2`，并相应调整后续命令。各验收输出目录也必须是新目录。CI 还会压缩包、生成校验值、解压回读，并对解压后的程序运行原始入口与隔离副本验收；上述本地命令不替代这一步。
 
-打包使用锁定的 `@electron/packager` 和 Electron **44.7.0**。生产应用资源只包含 `package.json`、`LICENSE`、`electron/` 和 `dist-renderer/`，不包含测试脚本、项目的 `node_modules`、用户文件或自动恢复；Electron 运行时随包交付。Windows 图标取自现有 ICNS 的 256px PNG；exe 属性使用 Windows 数字版本 `1.3.0.0`，软件内部、manifest 和 ZIP 文件名保留完整 alpha 版本。
+打包使用锁定的 `@electron/packager` 和 Electron **44.13.3**。生产应用资源只包含 `package.json`、`LICENSE`、`electron/` 和 `dist-renderer/`，不包含测试脚本、项目的 `node_modules`、用户文件或自动恢复；Electron 运行时随包交付。Windows 图标取自现有 ICNS 的 256px PNG；exe 属性使用 Windows 数字版本 `1.3.0.0`，软件内部、manifest 和 ZIP 文件名保留完整 alpha 版本。
 
 Electron 44 的 npm 包不会在 `npm ci` 时自动准备原生二进制。`prepare-electron.cjs` 显式调用已安装包的下载入口，按锁定版本及官方校验值准备运行时；已有有效运行时会复用。`review-native.cjs` 自身不安装或下载，运行前必须完成准备。工作流把这一步放在旧连线和改稿原生专项之前。
 
@@ -67,4 +67,5 @@ Electron 44 的 npm 包不会在 `npm ci` 时自动准备原生二进制。`prep
 
 - **alpha.18.12（2026-10-08）**：从 `main` 的 `dcc097bc324dc081a68c5120a9260530e2278a33` 开始 Windows x64 适配，沿用当时 Electron 31.7.7，包含 PR #11 SmartType 和 PR #12 watcher 隔离。随后加入模态与菜单专项，当时源码基线增至 39 套。该阶段没有重打、替换或移动已有 macOS Release 附件。
 - **alpha.18.13**：独立安全升级将 Electron 固定到 44.7.0，并补充工程输入、主进程导航、IPC/文件授权和两平台候选校验；详见 [安全升级记录](SECURITY_UPGRADE.md)。
+- **未发布（2026-12-27）**：Electron 升到 44.13.3，依赖审计为 0；详见 [安全升级记录](SECURITY_UPGRADE.md)。
 - 旧 [Windows 依赖审计](../archive/DEPENDENCY_AUDIT_WINDOWS.md)记录的是升级前 10 个受影响包，不代表当前依赖状态。旧版本、套件数量和当时交付状态仅用于追溯；当前构建及验证入口以上文和 [Windows 工作流](../../.github/workflows/windows.yml)为准。

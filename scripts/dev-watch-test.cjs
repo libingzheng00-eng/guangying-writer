@@ -44,7 +44,7 @@ async function until(label, condition, timeout = 8000) {
   throw new Error(`Timed out: ${label}`);
 }
 (async () => {
-  const { createServer, loadConfigFromFile, normalizePath } = await import('vite');
+  const { createServer, DevEnvironment, loadConfigFromFile, normalizePath } = await import('vite');
   fs.mkdirSync(external, { recursive: true });
   const source = writeFixture('src/main.ts', 'export const marker = "WATCH_BEFORE";\nif (import.meta.hot) import.meta.hot.accept();\n');
   writeFixture('index.html', '<script type="module" src="/src/main.ts"></script>');
@@ -109,13 +109,13 @@ async function until(label, condition, timeout = 8000) {
         });
       },
     }],
-    // Official Vite HMR channel API keeps the real update pipeline enabled,
+    // Official Vite environment transport keeps the real update pipeline enabled,
     // with middleware/ws:false so this test opens no network listener or UI.
+    // (Vite 6 turned server.hot.addChannel into a silent no-op.)
     server: { middlewareMode: true, ws: false, watch: { ...actual, ignored } },
-  });
-  server.hot.addChannel({
-    name: 'dev-watch-fixture', send: payload => hmr.push(payload),
-    on() {}, off() {}, listen() {}, async close() {},
+    environments: { client: { dev: { createEnvironment: (name, config) => new DevEnvironment(name, config, {
+      hot: true, transport: { send: payload => hmr.push(payload), on() {}, off() {}, listen() {}, async close() {} },
+    }) } } },
   });
   // Backend options are diagnostic evidence only; never override them.
   observed.backend = Object.fromEntries(['followSymlinks', 'useFsEvents', 'usePolling', 'alwaysStat'].map(key => [key, server.watcher.options?.[key] ?? null]));

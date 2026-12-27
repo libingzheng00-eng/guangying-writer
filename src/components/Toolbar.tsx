@@ -278,7 +278,7 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
               {onOpenHome ? <Item label="启动页 / 最近项目" onClick={() => runMenuAction(onOpenHome)} /> : null}
               <Item label="另存为…" onClick={() => runMenuAction(() => commands.save(true))} />
               <div className="menu__sep" role="separator" />
-              <Item label="导入文本 / FDX…" onClick={() => runMenuAction(commands.importAny)} />
+              <Item label="导入 Word / 文本 / FDX…" onClick={() => runMenuAction(commands.importAny)} />
               <div className="menu__sep" role="separator" />
               <Item label="导出创作版 PDF（原位卡片）…" onClick={() => runMenuAction(() => commands.exportPdf('creative'))} />
               <Item label="导出 A4 纯文本 PDF…" onClick={() => runMenuAction(() => commands.exportPdf('print'))} />

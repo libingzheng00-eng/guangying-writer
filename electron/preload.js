@@ -19,6 +19,8 @@ const api = {
   pinRecent: (id, pinned) => ipcRenderer.invoke('recent:pin', { id, pinned }),
   removeRecent: (id) => ipcRenderer.invoke('recent:remove', { id }),
   getInfo: () => ipcRenderer.invoke('app:info'),
+  readRecovery: () => ipcRenderer.invoke('recovery:read'),
+  writeRecovery: (payload) => ipcRenderer.invoke('recovery:write', payload),
   onMenu: (cb) => {
     if (typeof cb !== 'function') throw new TypeError('菜单监听器必须是函数');
     const listener = (_e, action) => cb(action);

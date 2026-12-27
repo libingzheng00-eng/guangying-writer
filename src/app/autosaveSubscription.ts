@@ -18,7 +18,7 @@ interface AutosaveStore {
 /** Subscribe outside React rendering: typing must not rerender the entire App
  * just to reset a timer. Keep the existing 900ms trailing save and read the latest
  * project/path at execution time (not a captured, potentially stale snapshot).
- * One timer also enforces a 30s upper bound during continuous typing. This is
+ * One timer also enforces a 10s upper bound during continuous typing. This is
  * recovery storage, never evidence that the .zhsp file has been saved.
  */
 export function subscribeAutosave(
@@ -56,7 +56,7 @@ export function subscribeAutosave(
     if (stopped) return;
     if (timer !== undefined) clock.clear(timer);
     if (startedAt === undefined || newDocument) startedAt = now();
-    const delay = Math.max(0, Math.min(900, 30000 - (now() - startedAt)));
+    const delay = Math.max(0, Math.min(900, 10_000 - (now() - startedAt)));
     onPending();
     timer = clock.set(() => {
       // A completed timer no longer covers a later save / save-as association.

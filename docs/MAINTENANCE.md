@@ -23,7 +23,7 @@ npm run build
 npm run test:core
 ```
 
-`test:core` 依次执行 `scripts/core-regression.cjs` 中列出的 61 套源码专项，任一失败立即停止。它不启动原生 Electron，也不碰系统剪贴板。CI 调用同一个 runner；新增核心测试时只需登记到 runner。
+`test:core` 依次执行 `scripts/core-regression.cjs` 中列出的 67 套源码专项，任一失败立即停止。它不启动原生 Electron，也不碰系统剪贴板。CI 调用同一个 runner；新增核心测试时只需登记到 runner。
 
 快速定位可分别运行：
 
@@ -38,6 +38,8 @@ npm run test:smarttype
 npm run test:search
 npm run test:board
 node scripts/autosave-recovery-test.cjs
+node scripts/recovery-disk-test.cjs
+node scripts/draft-import-test.cjs
 node scripts/project-save-test.cjs
 node scripts/project-save-ipc-test.cjs
 node scripts/writing-derivation-test.cjs
@@ -72,8 +74,10 @@ store：不可变修改 → 历史事务 → project + version + dirty
 | 统一撤销入口、临时光标书签 | `src/utils/editHistory.ts` | 记录用户内容到外部、序列化焦点 |
 | 剪贴板投影/安全内部格式 | `writingSelection.ts`、`writingClipboard.ts` | 复制 ID、素材、关系和修订元数据 |
 | 文字/光标偏移 | `src/utils/dom.ts`、`src/model/search.ts` | 偷换统计和分页的文本口径 |
-| 文件命令、保存协调 | `src/app/useCommands.ts` | 把外部 FDX/TXT 原文件覆盖为 zhsp |
-| 最新恢复点与独立反馈 | `src/app/autosaveStorage.ts`、`autosaveSubscription.ts`、`recoveryStatus.ts` | 清 dirty、记录多份含图历史、代替磁盘保存 |
+| 文件命令、保存协调 | `src/app/useCommands.ts` | 把外部 FDX/Word/TXT 原文件覆盖为 zhsp |
+| 旧稿文件的编码与 ZIP 读取 | `electron/draftFile.js`（只把文件变成文字） | 判断段落类型、写任何文件 |
+| 旧稿识别 | `src/io/draftText.ts`（一行行文字 → 段落类型）、`wordText.ts`（Word XML → 一行行文字）、`draftFile.ts` 与 `src/app/pasteDraft.ts`（接到打开、导入、粘贴） | 改写作者的字、丢掉拿不准的行 |
+| 最新恢复点与独立反馈 | `src/app/autosaveStorage.ts`（快照、两份取较新）、`autosaveSubscription.ts`（何时写）、`recoverySession.ts`（写盘与状态）、`recoveryStatus.ts`、`electron/recoveryFile.js`（硬盘副本） | 清 dirty、记录多份含图历史、代替磁盘保存、没进硬盘就显示时间 |
 | 工程原子落盘与上一版备份 | `electron/projectSave.js`、`electron/main.js` | 渲染器直接写文件、先截断原稿、隐瞒失败 |
 | 只读写作派生与候选目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts` | 改变工程格式、重写分页、使用旧缓存吞掉新改名 |
 | 工程格式兼容 | `src/io/zhsp.ts` | 自动迁移用户坐标、吞掉已知字段 |
@@ -139,7 +143,8 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 - 软件内部格式为 `application/x-guangying-script+json`，版本 1，仅含片段 `type/html`。不含元素 ID、双列标识、修订、图片、场景关联和关系线。
 - 内部多段粘贴保留元素类型与 `b/i/u/strong/em/br` 基础格式，插入段使用新 ID；单片段仍保留目标元素类型，不把目标强制改成来源类型。
 - HTML 通过惰性模板与白名单清洗：不带属性，不执行脚本，不引入外部图片；非法内部载荷回退字面纯文本。当前限额：载荷 200 万 UTF-16 单位、单片段 20 万、最多 5000 片段。
-- 外部纯文本继续沿用已有目标类型与软换行策略，不在粘贴时猜测类型或强制拆成场景；`< > &`、emoji、CRLF 按文字处理。
+- 外部纯文本继续沿用已有目标类型与软换行策略；`< > &`、emoji、CRLF 按文字处理。
+- 上一条唯一的例外（2026-12-27 用户明确批准）：多行文字经 `scriptDraftFrom` 判断像剧本时，先弹一次选择，由作者决定按剧本分段还是原样粘贴，不自动拆分。没有选择之前不改动工程；文档 epoch 变化后放弃这次粘贴。提交要等选择窗口把光标还给编辑区以后再做，否则光标会被抢回原段。
 - 空载荷不会删除当前选区；选区范围替换只提交一次。剪切删除、随后粘贴分别可以一步撤销，重做不重复生成文本。
 - IME组合期阻止原生剪切/粘贴绕过事务。不连续或视觉顺序与模型不一致的双列跨栏范围拒绝修改并提示分栏/多选段落；不放松连续校验来误删未选内容。
 - 系统剪贴板的私有内容不属于测试素材。测试前请用户复制无隐私占位文字；不要备份/读取用户原有剪贴板来“保护它”。内存 DataTransfer 自动化不等于原生剪贴板验收。
@@ -151,18 +156,25 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 - 保存期间切文档：旧结果不能修改新文档的路径/dirty。同 ID 重载也按 epoch 拒绝。
 - 另存为后的文件路径也触发自动保存；已有正文timer继续按原截止时间读取最新路径，不被路径变动推迟。timer已完成时才另设900ms任务。
 - 打开结果载入前检查当前dirty并确认丢弃，包括对话框等待期间的新修改；取消不动工程/历史。文档epoch变化或已有更新的打开请求，旧结果不得覆盖新稿。
-- FDX/TXT/MD 的“打开”是导入，不能绑定源文件为 `.zhsp` 保存目标；第一次保存应选择新 `.zhsp` 路径。真正 `.zhsp` 保留路径关联。
+- FDX/Word/TXT/MD 的“打开”是导入，不能绑定源文件为 `.zhsp` 保存目标；第一次保存应选择新 `.zhsp` 路径。真正 `.zhsp` 保留路径关联。
 - 图片读取异步完成前文档若已切换，丢弃该结果；不把旧图片塞进新工程。
 - 文本类导出只运行选中的一个转换器，不预先计算其他三种格式。純文本导入与 HTML 导出文字必须转义，不能解释作者写的标签为网页代码。
-- 自动保存保持既有约900ms停笔调度和文件关联，连续修改增加约30秒最长等待；不能用本轮“优化”延迟已有任务或换用户数据目录。
+- 旧稿识别先通读全稿，判断是冒号式、缩进式还是单行式，再逐行归类。遇到认错的写法，先把原稿（换成合成文字）和期望段落补进 `draft-import-test.cjs` 的样例表，再改通用规则；不要为一份稿子写特例。散文、日记、编号清单等反例必须一起通过。人物名后只空一格（话剧）的证据很弱，要同时满足 `profileOf` 里列的几个条件才认，放宽之前先补反例。
+- 自动保存保持既有约900ms停笔调度和文件关联，连续修改最长等待约10秒（2026-12-27 经用户批准，由30秒缩短）；不能用本轮“优化”延迟已有任务或换用户数据目录。
 - 自动保存恢复不是“已写入磁盘”的证明。旧载荷没有可靠保存状态，恢复后保守设dirty直到显式成功保存；无可用载荷时使用干净空白模板，但损坏原始字符串必须保留并提示，不得静默覆盖。不伪造撤销历史。
 - 创作版原位 PDF 与 A4 纯文本是独立通道。修改任何一条后都需要真实输出检查，不只看传输 mock。
 
 ### 自动恢复、草稿与关闭
 
-自动恢复仅保留最新一份快照，不增加多份含图历史。订阅读取最新 project/path；900ms trailing 与30秒最长等待共用调度，文档epoch变化重新界定任务，cleanup只取消而不写旧稿。`pagehide` / `beforeunload` 会尝试 flush，但不能把这当作磁盘工程保存。
+自动恢复仅保留最新一份快照，不增加多份含图历史。订阅读取最新 project/path；900ms trailing 与10秒最长等待共用调度，文档epoch变化重新界定任务，cleanup只取消而不写旧稿。`pagehide` / `beforeunload` 会尝试 flush，但不能把这当作磁盘工程保存。
 
 状态栏的恢复点待更新、成功时间或失败由独立 UI store 驱动，不写进工程和撤销栈。存储不可访问、JSON/载荷异常、容量或写入失败须明确提示。坏当前载荷先逐字保留到专用槽；槽已含另一份坏载荷或保留失败时拒绝覆盖原载荷。正常写入仍只存一份最新快照，旧命名空间不删除。
+
+**硬盘副本（2026-12-27）**：实测 Chromium 在连续写作时约一分钟才把 localStorage 写进硬盘，带大图时更久，期间强制结束就丢这一段。`createRecoveryWriter` 把同一份 JSON 也交给 `recoverySession.ts`，由主进程 `recoveryFile.js` 写临时文件、fsync、改名后才答复。只排最新的一份；两次写入至少隔 2 秒，按大小放宽到最多 10 秒（2.5 MB 以上）；轮到写时，交来超过半秒的内容先换成此刻的再写，否则停笔保存和写盘的两段等待会相加（改之前 14.6 MB 的剧本实测最多落后 55 秒）；失败 10 秒后自动再试；关窗口时不等间隔立刻交出。状态栏的时间以硬盘答复为准，写盘期间又有新内容仍显示待更新，换了剧本不沿用上一部的时间。浏览器或没有这两个通道的旧主进程仍按 localStorage 的结果显示。
+
+**图片多的剧本只写硬盘（2026-12-27）**：14.6 MB 的快照写一次 localStorage，界面线程停约 0.2 秒，浏览器进程再忙一阵，按键最慢约 0.45 秒才有反应；而这份内容要很久才落盘，意外退出时用不上。所以超过 `LOCAL_LIMIT`（200 万字符）的快照写作中只交给硬盘，`createRecoveryWriter` 返回 `false` 表示 localStorage 还没有这一份，关窗口时的 flush 会补写。硬盘写不进去时立刻补写 localStorage，并一直写到硬盘恢复。验收脚本要在写作中途读 localStorage 的，合成剧本须小于这个大小。
+
+启动时 `newestRecovery` 比较两份的 `seq`。没有 `seq` 的 localStorage 快照来自旧版本：硬盘副本的 `follows` 等于它的指纹，说明硬盘那份是接着它写的，用硬盘的；不相等，说明中途又用旧版本写过，用 localStorage 的。去掉这一判断，升级后第一次写作时强制结束就会退回旧稿。
 
 关闭保护检查 dirty、已标记但未确认的工程草稿、保存进行中及恢复 flush 失败；原生提示默认“继续写作”。搜索和筛选等非工程草稿不冒充待保存正文。测试夹具不得移除 `beforeunload` 或忽略产品保护来声称关闭通过。
 
@@ -185,10 +197,10 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 | 改动 | 专项 | 实际操作 |
 | --- | --- | --- |
 | 文字/历史/快捷键 | editing、smartquotes、history、input、clipboard-format、clipboard-ui、writing-range-integrity、native-draft-history | 连续 Undo/Redo、段中 Enter、剪贴板、中文 IME、原生菜单 |
-| 保存/打开/异步素材 | file-commands、autosave-path、autosave-recovery、project-save、project-save-ipc、zhsp-compat | 独立用户目录保存、取消/失败、保存中编辑/切稿、恢复点失败、关闭提示、重启恢复 |
+| 保存/打开/异步素材 | file-commands、autosave-path、autosave-recovery、recovery-disk、project-save、project-save-ipc、zhsp-compat | 独立用户目录保存、取消/失败、保存中编辑/切稿、恢复点失败、关闭提示、重启恢复、写作中强制结束后重开 |
 | 自动补全 | smarttype、smarttype-ui、writing、smarttype-electron | 空段跨类型/两次Enter、9 次以上 Tab 正反循环、候选/Esc/IME/光标非段尾、目录变化与单次撤销 |
 | 查找/替换 | search、search-ui、find-replace | 格式/软换行/emoji 命中、定位、高亮不入导出；替换保留格式、一步撤销 |
-| 导入/兼容 | file-commands、choice-dialog-ui、forward-compat、zhsp-compat | 导入三选项与 Esc；新版字段保存往返；打开新版文件的提示 |
+| 导入/兼容 | draft-import、file-commands、choice-dialog-ui、forward-compat、zhsp-compat | 打开 .docx 和 GBK 编码的 TXT；粘贴整段旧稿的三个选项；导入三选项与 Esc；新版字段保存往返；打开新版文件的提示 |
 | 人物线 | character-lines-model/store/ui、character-navigation | `character-lines-native.cjs`：保存、重开、两种 PDF 不泄漏私密记录 |
 | 自由板 | board-workspace-model/UI、board-polish、scene-notes | 拖动、缩放、磁吸、连线备注、多选、Delete、撤销 |
 | 大纲/故事板/幕 | outline-reorder、storyboard-drop、storyboard-acts | 多场双向排序、归幕/未归幕、折叠/空幕、多选和撤销 |
@@ -200,6 +212,8 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 ```bash
 GUANGYING_QA_MODE=pdf GUANGYING_QA_HIDDEN=1 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron <外壳目录>
 ```
+
+自带 IPC 处理的夹具只要加载生产 preload，就必须回应 `recovery:read` 和 `recovery:write`，否则页面会误报恢复点失败。`native-fixture-window.cjs` 已经处理好，每个夹具写在自己的临时目录里。
 
 可选的模式有 editing / smarttype / input / pdf / search / image / review / characters，人物线和改稿另有 `character-lines-native.cjs` / `review-native.cjs` 包装脚本。launcher 只接受这些固定模式，不接受外部入口或 renderer 路径。manual壳加载当前候选主进程，使用独立临时userData和合成工程。其余夹具由 `native-fixture-window.cjs` 在React挂载前加载合成种子；恢复检查使用同入口/partition且不重新种子化。销毁测试自有窗口只用于夹具清理，不能冒充真实关闭确认验收。CDP输入法事件、内存DataTransfer复制/粘贴和自动文件drop，分别不能代替原生中文输入法、系统剪贴板和Finder手势。不要直接运行旧安装包测试用户窗口；老 `capture/integration` 仍须逐项审查入口/目录。
 
