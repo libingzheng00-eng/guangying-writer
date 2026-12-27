@@ -336,16 +336,13 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
 
   const insertScene = useCallback(() => {
     if (store.getState().view === 'character-lines' || store.getState().view === 'bilingual') { store.getState().notify('请先回到写作页，再编辑段落。'); return; }
-    const { activeId, project, insertAfter, requestFocus } = store.getState();
+    const { activeId, project, insertSceneAfter } = store.getState();
     if (!activeId) return;
     const idx = project.elements.findIndex((e) => e.id === activeId);
     if (idx < 0) return;
     let end = idx + 1;
     while (end < project.elements.length && project.elements[end].type !== 'scene_heading') end += 1;
-    const before = project.elements[end - 1];
-    const id = insertAfter(before.id, 'scene_heading');
-    insertAfter(id, 'action');
-    requestFocus(id, 'end');
+    insertSceneAfter(project.elements[end - 1].id);
   }, [store]);
 
   const makeDual = useCallback(() => {

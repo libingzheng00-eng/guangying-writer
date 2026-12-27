@@ -26,6 +26,16 @@ export const createWritingSlice = (set: SetState, get: GetState): Partial<StoreS
       return el.id;
     },
 
+    insertSceneAfter: (id) => {
+      const heading = newElement('scene_heading', ''), action = newElement('action', '');
+      const elements = get().project.elements.slice();
+      const idx = id ? elements.findIndex((e) => e.id === id) : -1;
+      elements.splice(idx < 0 ? elements.length : idx + 1, 0, heading, action);
+      changeElements(elements);
+      get().requestFocus(heading.id, 'end');
+      return heading.id;
+    },
+
     splitBlock: (id, before, after, nextType) => {
       const nid = uid('el');
       const elements = get().project.elements.slice();

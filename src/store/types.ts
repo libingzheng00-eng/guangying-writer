@@ -105,6 +105,8 @@ export interface StoreState {
 
   /* 元素操作 */
   insertAfter: (id: string | null, type?: ElementType, text?: string) => string;
+  /** 在这一段之后新起一场：场次标题和第一段动作一次提交，撤销一次就全部收回。返回新标题的编号。 */
+  insertSceneAfter: (id: string | null) => string;
   /** 在光标处把一个元素拆成两个（回车） */
   splitBlock: (id: string, before: string, after: string, nextType: ElementType) => string;
   /** Atomic cut/paste or selected-range replacement; never coalesces with typing. */
