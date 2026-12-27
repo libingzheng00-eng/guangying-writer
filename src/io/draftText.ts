@@ -1,16 +1,17 @@
 import type { ElementType, ScriptElement } from '../model/types';
 import { newElement, normalizeName } from '../model/project';
-import { escapeHtml } from '../utils/text';
+import { EPISODE_SCENE, escapeHtml } from '../utils/text';
 
 /*
  * 旧稿识别：把 TXT / Word 里的一行行文字，认成场次标题、动作、人物、对白等段落。
  *
  * 国内旧稿常见三种写法，先通读全稿判断属于哪一种（profileOf），再逐行归类（recognizeDraft）：
  *   1. 冒号式：「△周岚抬头。」「周岚（低声）：打烊了。」，场次写作「第1场」「1-1 日 内 客厅」等；
+ *      话剧和一些老稿子不写冒号，人物名后空一格：「周　岚　打烊了。」；
  *   2. 缩进式：人物名缩进最深，对白次之，动作顶格（本软件导出的 TXT、多数编剧软件的导出稿）；
  *   3. 单行式：人物名单独一行，下一行是对白，空行分隔（好莱坞式）。
  *
- * 只给段落归类，不改写正文。会去掉的只有已经由段落类型表达的记号：行首的 △、人物名后的冒号，
+ * 只给段落归类，不改写正文。会去掉的只有已经由段落类型表达的记号：行首的 △、人物名后的冒号（或空格），
  * 以及和自动场号完全一致的手写场号。拿不准的行一律留作动作，不丢字。
  */
 
@@ -47,9 +48,10 @@ const FIELD_BREAK = /[\s\u3000,，、/／·・|｜:：()（）【】[\]〔〕—
 
 /** 「内景 咖啡厅 日」「INT. CAFE - DAY」：以内外景开头的写法。 */
 const INTRO = /^(?:内景|外景|内外景|内\/外景|外\/内景|INT|EXT|I\/E)[\s.．、:：-]/i;
-const EPISODE_PREFIX = new RegExp(`^第\\s*${NUM}\\s*集\\s*`);
-const EPISODE_SCENE = /^(?:场景|场次|场)?\s*[0-9０-９]{1,3}\s*[-－—–]\s*[0-9０-９]{1,3}(?![0-9０-９])/;
-const STRONG_NUMBER = new RegExp(`^(?:第\\s*(${NUM})\\s*[场場](?:戏)?|(?:场景|场次|场)\\s*(${NUM})|SCENE\\s*(\\d{1,4}))`, 'i');
+const EPISODE_PREFIX = new RegExp(`^(?:第\\s*${NUM}|[0-9０-９]{1,3})\\s*集\\s*`);
+const STRONG_NUMBER = new RegExp(`^(?:第\\s*(${NUM})\\s*[场場](?:戏)?|([0-9０-９]{1,4})\\s*[场場](?:戏)?|(?:场景|场次|场)\\s*(${NUM})|S(?:C(?:ENE)?)?\\s*[.#＃-]?\\s*(\\d{1,4})(?![0-9A-Z]))`, 'i');
+/** 场号后面连着写的「日内客厅」「外夜巷口」。 */
+const FUSED = /^[\s\u3000]*(?:[日夜晨昏晚昼][内外]|[内外][日夜晨昏晚昼])/;
 const WEAK_NUMBER = new RegExp(`^(?:(${NUM})\\s*[.、．)）]|[（(]\\s*(${NUM})\\s*[）)]|[#＃]\\s*(\\d{1,4})|(\\d{1,4})(?=[\\s\\u3000]))`);
 const AFTER_NUMBER = /^(?:$|[\s\u3000.、．:：,，\-－—–(（【[])/;
 const SEPARATORS = /^[\s\u3000.、．:：,，\-－—–]+/;
@@ -60,6 +62,7 @@ const ACT = new RegExp(`^(?:第\\s*${NUM}\\s*[幕集季部章回]|序幕|楔子|
 const TRANSITION = /^(?:切至|切出|切入|切黑|淡入|淡出|叠化|溶至|黑场|白场|黑屏|渐黑|渐隐|渐显|淡入淡出|字幕|FADE(?: IN| OUT| TO BLACK)?|(?:SMASH |MATCH |JUMP )?CUT TO(?: BLACK)?|DISSOLVE TO)\s?[：:]?\s?[.。]?$/i;
 const SHOT = /^(?:特写|大特写|近景|中景|全景|远景|俯拍|仰拍|跟拍|主观|主观镜头|插入|插入镜头|推镜|摇镜|广角|CLOSE UP|CU)\s?[-—–:：]/i;
 const PARENTHETICAL = /^[（(].+[）)]$/;
+const ONE_NOTE = /^[（(][^（）()]+[）)]$/;
 const TRIANGLE = /^[△▲▽▼∆Δ⊿]\s*/;
 const WRAPPED = /^[【〔[]\s*([^【】〔〕[\]]+?)\s*[】〕\]]$/;
 
@@ -83,6 +86,9 @@ const CLAUSE_WORD = /[的了着过是在有把被从向对说问喊写看听想�
 const VOICE = /^(?:O\.?\s?S\.?|V\.?\s?O\.?|O\.?\s?C\.?|画外音|旁白|画外|内心独白|内心|独白|心声|心里话|电话|电话声|CONT['’]?D|续)$/i;
 const VOICE_SUFFIX = /(?<=[\u3400-\u9fff\s.])\s*(O\.?\s?S\.?|V\.?\s?O\.?|O\.?\s?C\.?|画外音|旁白|内心独白|独白|心声)$/i;
 const CUE = /^([^:：。！？!?…；;，,“”"《》【】[\]()（）\t]{1,24}?)\s*((?:[（(][^（）()]{1,30}[）)]\s*)*)(?:[:：]\s*|\t+)(.*)$/;
+
+/** 不写冒号的「周岚　打烊了。」；两个字的名字常拉开对齐：「鲁　贵　四凤！」 */
+const SPACED_CUE = /^([\u3400-\u9fff][\u3000 ]{1,2}[\u3400-\u9fff]|[\u3400-\u9fff]{1,6})[\u3000 ]+(?=\S)/;
 
 const DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 const UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
@@ -108,7 +114,7 @@ interface Heading {
   body: string;
   /** 足以单独认定；否则要靠全稿的编号规律佐证。 */
   certain: boolean;
-  kind: 'plain' | 'weak' | 'strong' | 'episode';
+  kind: 'plain' | 'weak' | 'strong' | 'episode' | 'dotted';
 }
 
 /** 一行里有没有单独成词的「内 / 外」与「日 / 夜」，顺序不限。 */
@@ -134,17 +140,19 @@ function readHeading(text: string, numbered: boolean): Heading | null {
   if (episode && !sentence) {
     const rest = inner.slice(episode[0].length);
     const fields = fieldsOf(rest);
-    if (!fields.setting && !fields.time && !AFTER_NUMBER.test(rest)) return null;
-    return { body: text, certain: fields.setting || fields.time || /^\D/.test(inner), kind: 'episode' };
+    const placed = fields.setting || fields.time || FUSED.test(rest);
+    if (!placed && !AFTER_NUMBER.test(rest)) return null;
+    return { body: text, certain: placed || /^[第场]/.test(inner), kind: episode[1] ? 'episode' : 'dotted' };
   }
 
   const strong = STRONG_NUMBER.exec(inner);
   if (strong) {
     const rest = inner.slice(strong[0].length);
     const fields = fieldsOf(rest);
+    const placed = fields.setting || fields.time || FUSED.test(rest);
     const body = rest.replace(SEPARATORS, '');
-    // 「第一场雪落下来」不是场次标题：场号后面要有分隔，或者写了内外景 / 时间。
-    if (sentence ? !INTRO.test(body) : !AFTER_NUMBER.test(rest) && !fields.setting && !fields.time) return null;
+    // 「第一场雪落下来」不是场次标题：场号后面要有分隔，或者写了内外景 / 时间。只写一个 S 的（「S7 车间」）一定要写。
+    if (sentence ? !INTRO.test(body) : !placed && (!AFTER_NUMBER.test(rest) || /^S[^C]/i.test(inner))) return null;
     if (inner !== text) return { body: text, certain: true, kind: 'episode' };
     return { number: toNumber(strong.slice(1).find(Boolean)!), body: WRAPPED.exec(body)?.[1] ?? body, certain: true, kind: 'strong' };
   }
@@ -197,6 +205,11 @@ function readCue(text: string): Cue | null {
   return name ? { name, voice: voices.join('、'), direction: directions.join('，'), speech } : null;
 }
 
+function readSpacedCue(text: string): Cue | null {
+  const match = SPACED_CUE.exec(text);
+  return match && !TIME.test(match[1]) && !SETTING.test(match[1]) ? readCue(`${match[1]}：${text.slice(match[0].length)}`) : null;
+}
+
 /** 不看出现次数，这几个字像不像一个人（一群人、一个声音）的称呼。 */
 function couldBeName(name: string): boolean {
   const han = /[\u3400-\u9fff]/.test(name);
@@ -225,6 +238,7 @@ interface Row extends DraftLine {
   /** 和上一行之间有空行。 */
   gap: boolean;
   heading: Heading | null;
+  cue: Cue | null;
 }
 
 interface Profile {
@@ -242,26 +256,40 @@ interface Profile {
   acceptHeading: (row: Row) => boolean;
 }
 
+const isAct = ({ inner }: Row) => inner.length <= 30 && ACT.test(inner) && !SENTENCE.test(inner.replace(/《[^《》]*》/, ''));
 const depthOf = (row: Row) => (row.centered ? Math.max(row.indent, 12) : row.indent);
 
 function profileOf(rows: Row[], paragraphs: boolean): Profile {
   const cast = new Set<string>();
   const spoken = new Map<string, number>();
   const repeats = new Map<string, number>();
-  let triangles = 0, tight = 0, loose = 0, introducing = false;
+  const spaced: { row: Row; cue: Cue }[] = [];
+  const spacedTimes = new Map<string, number>();
+  let triangles = 0, tight = 0, loose = 0, introducing = false, scripted = false;
   rows.forEach((row, index) => {
     if (index) { if (row.gap) loose += 1; else tight += 1; }
     repeats.set(row.s, (repeats.get(row.s) || 0) + 1);
-    if (row.heading?.certain || ACT.test(row.inner)) { introducing = false; return; }
+    if (row.heading?.certain || ACT.test(row.inner)) { introducing = false; scripted = true; return; }
     if (TRIANGLE.test(row.s)) { triangles += 1; introducing = false; return; }
     if (CAST_TITLE.test(row.inner)) { introducing = true; return; }
     const people = CAST.exec(row.inner);
     if (people) { castNames(people[1]).forEach((name) => cast.add(name)); return; }
     if (TRANSITION.test(row.s) || SHOT.test(row.s)) return;
-    const cue = readCue(row.s);
+    const cue = row.cue || (row.heading ? null : readSpacedCue(row.s));
     if (!cue || !couldBeName(cue.name)) return;
-    if (introducing) cast.add(cue.name); else spoken.set(cue.name, (spoken.get(cue.name) || 0) + 1);
+    if (introducing) { cast.add(cue.name); return; }
+    const times = row.cue ? spoken : spacedTimes;
+    times.set(cue.name, (times.get(cue.name) || 0) + 1);
+    if (!row.cue) spaced.push({ row, cue });
   });
+
+  // 话剧和一些老稿子不写冒号，人名后空一格就是台词。空格的证据比冒号弱得多，「今天　天气不错。」也长这样，所以要同时满足：
+  // 稿子里有场次、分幕、△ 或人物表；名字在人物表里，或者反复这样开头；这样的行占到四分之一，而且比写冒号的多。
+  const known = spaced.filter(({ cue }) => cast.has(cue.name) || spacedTimes.get(cue.name)! >= 2);
+  const colons = [...spoken.values()].reduce((sum, count) => sum + count, 0);
+  if ((scripted || triangles || cast.size) && known.length >= 2 && known.length * 4 >= rows.length && known.length > colons) {
+    for (const { row, cue } of known) { row.cue = cue; spoken.set(cue.name, spacedTimes.get(cue.name)!); }
+  }
 
   const isSpeaker = (name: string) => {
     if (cast.has(name)) return true;
@@ -295,12 +323,12 @@ function profileOf(rows: Row[], paragraphs: boolean): Profile {
   const gapless = loose === 0 && rows.length >= 6;
 
   // 已有两个以上写全的「3. 旧书店 内 夜」，中间漏写内外景的「4. 巷口」按编号顺序认下。
-  const episodes = certain.some((row) => row.heading!.kind === 'episode');
+  const kinds = new Set(certain.map((row) => row.heading!.kind));
   const weak = rows.map((row) => row.heading).filter((heading): heading is Heading => heading?.kind === 'weak');
   const sequence = new Set(weak.filter((heading) => heading.certain).length < 2 ? [] : weak.filter((heading, index) =>
     weak[index - 1]?.number === heading.number! - 1 || weak[index + 1]?.number === heading.number! + 1));
   const acceptHeading = ({ heading, gap, ...row }: Row) => !!heading && (heading.certain ||
-    (heading.kind === 'episode' ? episodes : heading.kind === 'weak' ? sequence.has(heading) : !certain.length && (gap || rows[0].s === row.s)));
+    (heading.kind === 'weak' ? sequence.has(heading) : heading.kind === 'plain' ? !certain.length && (gap || rows[0].s === row.s) : kinds.has(heading.kind)));
 
   return {
     style, isSpeaker, repeats, doubleSpaced, acceptHeading, indent: { base, name: Math.min(...names, Infinity) },
@@ -317,7 +345,7 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
     const s = line.text.replace(/[\u0000-\u0008\u000e-\u001f\u200b\ufeff]/g, '').trim();
     if (!s) { gap = true; continue; }
     const inner = WRAPPED.exec(s)?.[1] ?? s;
-    rows.push({ ...line, s, inner, gap: gap && rows.length > 0, heading: readHeading(inner, !!line.numbered) });
+    rows.push({ ...line, s, inner, gap: gap && rows.length > 0, heading: readHeading(inner, !!line.numbered), cue: readCue(s) });
     gap = false;
   }
   const profile = profileOf(rows, !!options.paragraphs);
@@ -329,6 +357,8 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
   const bySameMark = rows.map((row) => !row.hint && !!mark(row) && row.s.length <= 40 && !SENTENCE.test(row.s) && !ACT.test(row.s) && sceneMark(mark(row)));
   bySameMark.forEach((same, index) => { if (same) isHeading[index] = true; });
   const firstScene = isHeading.indexOf(true);
+  /** 正文从第一场开始；一场都没有的（话剧、大纲），从第一幕 / 第一集开始。 */
+  const opening = firstScene >= 0 ? firstScene : rows.findIndex(isAct);
 
   const out: ScriptElement[] = [];
   const headings: { element: ScriptElement; heading: Heading | null; body: string; literal: string }[] = [];
@@ -349,10 +379,10 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
 
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
-    const { s, inner } = row;
+    const { s, inner, cue } = row;
     const last = out[out.length - 1];
     const ended = row.gap && !profile.doubleSpaced;
-    const beforeScenes = firstScene > index;
+    const beforeScenes = opening > index;
 
     if (isHeading[index]) {
       const heading = row.heading;
@@ -373,14 +403,13 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
       continue;
     }
 
-    const cue = readCue(s);
     if (row.hint && !(profile.style === 'cue' && cue && profile.isSpeaker(cue.name))) {
       if (row.hint === 'dialogue' && speaking === 'speech' && last.type === 'dialogue') extend(s);
       else push(row.hint, s);
       speaking = row.hint === 'dialogue' ? 'speech' : row.hint === 'character' || row.hint === 'parenthetical' ? 'cue' : null;
       continue;
     }
-    if (inner.length <= 30 && ACT.test(inner) && !SENTENCE.test(inner.replace(/《[^《》]*》/, ''))) { push('act', inner); speaking = null; introducing = false; continue; }
+    if (isAct(row)) { push('act', inner); speaking = null; introducing = false; continue; }
     if (TRIANGLE.test(s)) { push('action', s.replace(TRIANGLE, '') || s); speaking = null; introducing = false; continue; }
     if (s.length <= 24 && TRANSITION.test(s)) { push('transition', s); speaking = null; continue; }
     if (s.length <= 40 && SHOT.test(s)) { push('shot', s); speaking = null; continue; }
@@ -394,7 +423,7 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
 
     if (profile.style === 'cue' && cue && profile.isSpeaker(cue.name)) {
       introduce(cue);
-      if (cue.speech) push('dialogue', cue.speech);
+      if (cue.speech) push(ONE_NOTE.test(cue.speech) ? 'parenthetical' : 'dialogue', cue.speech);
       speaking = cue.speech ? null : 'cue';
       continue;
     }
@@ -408,7 +437,7 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
       if (PARENTHETICAL.test(s)) {
         // 没有人在说话时，独占一行的括号写的是场上动作，不是某个人的语气。
         if (speaking && !ended) { push('parenthetical', s); speaking = 'cue'; }
-        else { push(profile.style === 'cue' || firstScene >= 0 ? 'action' : 'parenthetical', s); speaking = null; }
+        else { push(beforeScenes ? 'general' : profile.style === 'cue' || firstScene >= 0 ? 'action' : 'parenthetical', s); speaking = null; }
         continue;
       }
       if (speaking === 'cue' && !ended) { push('dialogue', s); speaking = 'speech'; continue; }
@@ -422,7 +451,7 @@ export function recognizeDraft(lines: DraftLine[], options: { paragraphs?: boole
   }
 
   // 手写场号和软件的自动场号完全一致就去掉，免得标题里出现两个场号；对不上则全稿原样保留。
-  const ownNumbers = headings.some(({ heading }, index) => heading?.kind === 'episode' || (heading?.number !== undefined && heading.number !== index + 1));
+  const ownNumbers = headings.some(({ heading }, index) => !!heading && heading.kind !== 'plain' && heading.number !== index + 1);
   for (const { element, body, literal } of headings) element.text = escapeHtml(ownNumbers ? literal : body || literal);
   return { elements: out.length ? out : [newElement('action', '')], ownNumbers };
 }
@@ -432,13 +461,13 @@ function startsSpeech(rows: Row[], index: number, isHeading: boolean[], profile:
   const { s } = rows[index];
   if (!bareName(s)) return false;
   let at = index + 1;
-  const follows = () => !!rows[at] && !isHeading[at] && (!rows[at].gap || profile.doubleSpaced);
+  const follows = () => !!rows[at] && !isHeading[at] && !isAct(rows[at]) && (!rows[at].gap || profile.doubleSpaced);
   if (!follows()) return false;
   if (PARENTHETICAL.test(rows[at].s)) { at += 1; if (!follows()) return false; }
   if (TRIANGLE.test(rows[at].s) || TRANSITION.test(rows[at].s)) return false;
   const name = compactName(withoutNotes(s));
   const repeated = profile.repeats.get(s)! >= 2;
-  if (profile.style === 'cue') return repeated && profile.isSpeaker(name) && !readCue(rows[at].s);
+  if (profile.style === 'cue') return repeated && profile.isSpeaker(name) && !rows[at].cue;
   // 前一个人正说到一半，或者每行自成一段又不在空行之后：短句不等于人名，要在别处也这样出现过。
   const opensBlock = profile.spaced && (rows[index].gap || !index || isHeading[index - 1]);
   if (repeated || midSpeech || (profile.linePerParagraph && !opensBlock)) return repeated;
