@@ -21,6 +21,8 @@
   .app-shell[data-theme] .btn.btn--primary:not(:disabled):active { filter: brightness(.9); }
 
   .app-shell[data-theme] .toast { pointer-events: none; }
+  /* 导出 PDF 的提示从头留到尾，这时别的提示让到它上面。 */
+  .app-shell[data-theme] .toast--busy ~ .toast { bottom: 96px; }
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
@@ -50,6 +52,9 @@
   .app-shell .modal-backdrop > * { animation: rise-in .2s var(--motion-ease); }
   .app-shell .toast { animation: toast-in .2s var(--motion-ease); }
   .app-shell .toast[data-leaving] { animation: toast-out .18s ease-in forwards; }
+  /* 只有这个小圆点在导出期间照样一明一暗：它不在稿纸上，人要看得出软件还在干活。 */
+  @keyframes busy { 50% { opacity: .2; } }
+  .app-shell[data-theme] .toast--busy::before { animation: busy 1.2s ease-in-out infinite !important; }
 
   .app-shell .sidebar__content { animation: fade-in .2s ease-out; transition: opacity .16s ease-out; }
   .app-shell .sidebar.is-collapsed .sidebar__content { opacity: 0; }

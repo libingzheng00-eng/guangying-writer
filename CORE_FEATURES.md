@@ -48,6 +48,7 @@
 - 旧工程的 `wimg` 必须读取为 `image`，并保留图片、标题、备注、位置、尺寸。
 - 图片拖入必须接管正文上的文件 drop，不能将图片插入正文元素；关闭声音卡不能隐藏图片。读取失败不创建空卡，读取成功后一次撤销能完整移除新卡；滚动后落点与画布右边缘必须实测。专项脚本：`scripts/image-drop-electron.cjs`（独立临时用户目录，真实 Electron 文件拖放测试）。
 - **PDF 导出竞态（alpha.18.17）**：两种 PDF 都打印冻结快照，不读取后来的实时窗口；导出等待期间正文、文档或视图变化即中止并提示重新导出。预览页不得被 flex 布局压扁（快照使用页面自身的 A4 尺寸）。专项：export-command-races / pdf-transport，原生 pdf-layout。
+- **冻结快照（2026-12-27）**：`io/frozenSnapshot.ts` 写出两种 PDF 的页面，长得一样的节点共用一条样式，长剧本分段抄写，每段之间核对正文、视图、排版、外观和窗口大小都没变。抄完立刻回到作者原来的视图，之后的修改不影响这份 PDF。译文、续说提示和修订色条由伪元素画出，必须补成真的文字和节点，否则打印是空白。创作版每一段、每张卡按量好的位置直接放，长剧本切成几张长页后仍和写作页同一位置，不得改回按文档流逐段累加；切口取整只能放在最后一步。当前段落底色、备选台词记号是写作提示，不印。专项：pdf-snapshot，原生 pdf-layout（含 60 场长剧本和双语对照稿）。
 - **PDF 红线（用户明确纠正）**：创作版必须所见即所得，按写作画布的实际位置保留正文、图片、声音卡；第五场旁边的参考图仍在第五场旁边。禁止统一移动到文末、生成独立素材附页或另行配对。创作版采用数字画布尺寸，不强制 A4；超长画布切页不可切断卡片或重排其与正文的位置关系。
 - **纯文本打印版**独立按 A4 分页，保留剧本格式且不包含素材卡。导出不得改变工程纸型、卡片坐标、正文内容或撤销栈。
 - **导出回归红线（alpha.18.9）**：人物/括号跟随约束在一组完整短对白结束后停止，不能为了凑两行把后续多组对白整批挪页。图文 HTML 不得拼入巨型 `data:` 页面地址；多 MB 图片必须通过短地址的隔离加载路径导出，失败信息不能包含剧本文本或内嵌图片数据。`pdf-transport-test.cjs` 与实际 `pdf-layout-electron.cjs` 大图用例共同保护。
@@ -121,6 +122,7 @@ node scripts/settings-ui-test.cjs
 node scripts/writing-derivation-test.cjs
 node scripts/pagination-safety-test.cjs
 node scripts/pdf-transport-test.cjs
+node scripts/pdf-snapshot-test.cjs
 node scripts/outline-reorder-test.cjs
 node scripts/scene-notes-test.cjs
 node scripts/storyboard-drop-test.cjs

@@ -10,6 +10,7 @@ import { isBlank } from '../utils/text';
 import type { ElementType } from '../model/types';
 import { buildCreativePdf } from '../io/creativePdf';
 import { buildPrintPdf } from '../io/printPdf';
+import { createRest } from '../utils/rest';
 import { loadStoredWritingContext } from './writingContext';
 import { askChoice } from './choiceDialog';
 
@@ -38,7 +39,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
   const openingRequest = useRef(0);
   const opening = useRef(false);
   const pdfRequest = useRef(0);
+  const exporting = useRef(false);
   const [isOpening, setIsOpening] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const save = useCallback(
     async (asNew = false) => {
@@ -205,7 +208,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
 
   const exportPdf = useCallback(async (mode: 'creative' | 'print' = 'creative') => {
     const { project, documentEpoch, version, setView, notify, view, pdfExportMode, setPdfExportMode } = store.getState();
-    if (pdfExportMode) return;
+    if (pdfExportMode || exporting.current) return;
+    exporting.current = true;
+    setIsExporting(true);
     const request = ++pdfRequest.current;
     const exportView = mode === 'creative' ? 'write' : 'preview';
     const scrollTop = document.querySelector('.editor')?.scrollTop || 0;
@@ -214,10 +219,13 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     let invalidated = false;
     let interruptWait!: () => void;
     const interrupted = new Promise<void>(resolve => { interruptWait = resolve; });
+    const sameScript = () => {
+      const state = store.getState();
+      return state.documentEpoch === documentEpoch && state.project === project && state.version === version;
+    };
     const isCurrent = () => {
       const state = store.getState();
-      return request === pdfRequest.current && state.documentEpoch === documentEpoch &&
-        state.project === project && state.version === version && state.view === exportView && state.pdfExportMode === mode;
+      return request === pdfRequest.current && sameScript() && state.view === exportView && state.pdfExportMode === mode;
     };
     const unsubscribe = store.subscribe(() => {
       if (!isCurrent()) { invalidated = true; interruptWait(); }
@@ -231,6 +239,34 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       await Promise.race([Promise.resolve(promise), interrupted]);
       assertCurrent();
     };
+    let exportViewLeft = false;
+    const leaveExportView = () => {
+      if (exportViewLeft) return;
+      exportViewLeft = true;
+      unsubscribe();
+      if (request !== pdfRequest.current) return;
+      const restoreView = !invalidated && isCurrent();
+      // Keep context persistence suppressed while undoing our temporary view.
+      // A later document or an explicit user view choice owns its own position.
+      if (restoreView) setView(view);
+      if (store.getState().pdfExportMode === mode) setPdfExportMode(null);
+      if (!restoreView && store.getState().documentEpoch === documentEpoch) {
+        setView(store.getState().view);
+      }
+      if (restoreView && view === 'write' && exportView !== 'write') {
+        const focus = store.getState().focus;
+        // 写作页在后台准备好才换上来，等它出现再放回原来的滚动位置。
+        const restoreScroll = (attempts: number) => requestAnimationFrame(() => {
+          const current = store.getState();
+          if (request !== pdfRequest.current || current.documentEpoch !== documentEpoch ||
+              current.view !== 'write' || current.pdfExportMode || current.focus !== focus) return;
+          const editor = document.querySelector('.editor');
+          if (editor) editor.scrollTop = scrollTop;
+          else if (attempts > 1) restoreScroll(attempts - 1);
+        });
+        restoreScroll(120);
+      }
+    };
     try {
       const selector = mode === 'creative' ? '.editor__scroll[data-ready="true"]' : '.preview[data-ready="true"]';
       const paginationKey = `${version}:${mode === 'creative' ? project.settings.paper : 'A4'}`;
@@ -243,46 +279,43 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
         await waitFor(new Promise(r => setTimeout(r, 50)));
       }
       if (!ready) throw new Error('排版尚未就绪，请稍后重试。');
+      const canvas = ready;
       await waitFor(document.fonts?.ready);
       await waitFor(waitForPrintableAssets());
-      if (document.querySelector(selector) !== ready || ready.dataset.paginationKey !== paginationKey) {
-        throw new Error('排版已经改变，请重新导出。');
-      }
+      const assertSameLayout = () => {
+        if (document.querySelector(selector) !== canvas || canvas.dataset.paginationKey !== paginationKey) {
+          throw new Error('排版已经改变，请重新导出。');
+        }
+      };
+      assertSameLayout();
       // Both modes hand native code a frozen display snapshot before any Save
       // dialog opens. A4 must never print the later live main-window document.
-      const opts = mode === 'creative' ? buildCreativePdf(ready) : buildPrintPdf(ready);
+      // 长剧本分段抄写，界面不用停着等；每次接着抄之前都核对稿子、外观和窗口大小没变，前后不会拼成两种样子。
+      const appearance = () => {
+        const { appTheme, fontColor, shownTranslation } = store.getState();
+        return [appTheme, fontColor, shownTranslation, canvas.offsetWidth, canvas.offsetHeight].join();
+      };
+      const frozen = appearance();
+      const rest = createRest(() => {
+        assertCurrent();
+        assertSameLayout();
+        if (appearance() !== frozen) throw new Error('窗口或外观已经改变，请重新导出。');
+      });
+      const opts = await (mode === 'creative' ? buildCreativePdf(canvas, rest) : buildPrintPdf(canvas, rest));
+      assertCurrent();
+      // 版面已经冻结，后面不再看界面：先回到作者原来的页面，选位置、生成文件时可以接着写。
+      leaveExportView();
       const file = await bridge.exportPdf({ ...opts, name: `${project.name}-${mode === 'creative' ? '创作版' : 'A4纯文本'}.pdf` });
       if (file) {
-        notify(`已导出${isCurrent() ? '' : '先前版本'} PDF：${file}`, 'ok');
+        notify(`已导出${sameScript() ? '' : '先前版本'} PDF：${file}`, 'ok');
         bridge.showInFolder(file);
       }
     } catch (err) {
       notify(`导出失败：${(err as Error).message}`, 'error');
     } finally {
-      unsubscribe();
-      if (request === pdfRequest.current) {
-        const restoreView = !invalidated && isCurrent();
-        // Keep context persistence suppressed while undoing our temporary view.
-        // A later document or an explicit user view choice owns its own position.
-        if (restoreView) setView(view);
-        if (store.getState().pdfExportMode === mode) setPdfExportMode(null);
-        if (!restoreView && store.getState().documentEpoch === documentEpoch) {
-          setView(store.getState().view);
-        }
-        if (restoreView && view === 'write' && exportView !== 'write') {
-          const focus = store.getState().focus;
-          // 写作页在后台准备好才换上来，等它出现再放回原来的滚动位置。
-          const restoreScroll = (attempts: number) => requestAnimationFrame(() => {
-            const current = store.getState();
-            if (request !== pdfRequest.current || current.documentEpoch !== documentEpoch ||
-                current.view !== 'write' || current.pdfExportMode || current.focus !== focus) return;
-            const editor = document.querySelector('.editor');
-            if (editor) editor.scrollTop = scrollTop;
-            else if (attempts > 1) restoreScroll(attempts - 1);
-          });
-          restoreScroll(120);
-        }
-      }
+      leaveExportView();
+      exporting.current = false;
+      setIsExporting(false);
     }
   }, [store]);
 
@@ -386,5 +419,5 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     window.dispatchEvent(new Event('guangying:find'));
   }, [store]);
 
-  return { save, isSaving, isOpening, open, openRecent, relocateRecent, openFromFinder, importAny, exportPdf, exportAs, newFile, setElementType, insertScene, makeDual, openFind, sceneHeadings };
+  return { save, isSaving, isOpening, isExporting, open, openRecent, relocateRecent, openFromFinder, importAny, exportPdf, exportAs, newFile, setElementType, insertScene, makeDual, openFind, sceneHeadings };
 }

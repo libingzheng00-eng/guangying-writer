@@ -141,7 +141,7 @@ const payload = '</style><script id="metadata-script">window.syntheticAttack=1</
       // jsdom does not decode images. This models decoded known synthetic pixels
       // only to test the production snapshot serializer, not Chromium decoding.
       for (const image of document.querySelectorAll('.writing-material-card__image')) Object.defineProperty(image, 'naturalWidth', { value: 1 });
-      const snapshot = new JSDOM(api.buildCreativePdf(document.querySelector('.editor__scroll')).html);
+      const snapshot = new JSDOM((await api.buildCreativePdf(document.querySelector('.editor__scroll'))).html);
       check('creative snapshot preserves all safe embedded image sources', [...snapshot.window.document.images].map(image => image.getAttribute('src')), safeImages);
       check('creative snapshot has no blocked image URL', [...snapshot.window.document.images].every(image => image.src.startsWith('data:')));
       check('creative snapshot retains blocked card explanation and notes', snapshot.window.document.body.textContent.includes('图片来源已阻止') && snapshot.window.document.body.textContent.includes(project.beats.at(-1).text));

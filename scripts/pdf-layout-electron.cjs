@@ -28,7 +28,7 @@ ipcMain.handle('pdf:export', async (_event, opts) => {
   lastOptions = opts;
   try {
     const data = await renderPdf(win, opts);
-    const file = path.join(out, opts.mode === 'creative' ? 'creative.pdf' : outputs.length < 2 ? 'print-a4.pdf' : outputs.length < 3 ? 'long-a4.pdf' : outputs.length < 4 ? 'dual-a4.pdf' : 'short-a4.pdf');
+    const file = path.join(out, opts.mode === 'creative' ? (outputs.length ? 'long-creative.pdf' : 'creative.pdf') : outputs.length < 2 ? 'print-a4.pdf' : outputs.length < 3 ? 'long-a4.pdf' : outputs.length < 4 ? 'dual-a4.pdf' : outputs.length < 5 ? 'short-a4.pdf' : 'bilingual-a4.pdf');
     fs.writeFileSync(file, data);
     outputs.push(file);
     return file;
@@ -153,6 +153,47 @@ app.whenReady().then(async () => {
     for(let i=0;i<400 && outputs.length<5 && !errors.length;i++) await pause(50);
     assert.equal(outputs.length, 5, errors.join('\n') || '短对白A4导出失败');
     console.log('PASS 短对白分页实际PDF已生成，须逐页检查密度和人物对白配对');
+    // 长剧本的创作版：画布高过一张长页的上限，要切成几张。真实排版的位置带小数，以前会一场一场退回开头，整个导不出来；
+    // 切得成的，第二张起印的又都是开头。这里在真实引擎里逐张核对：每段都露出来一次，顺序和正文一致。
+    const pdfPages = file => (fs.readFileSync(file).toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
+    project.elements = Array.from({ length: 60 }, (_, i) => [
+      { id: `scene-${i + 1}`, type: 'scene_heading', text: `内景 第${i + 1}场合成地点 日` },
+      ...Array.from({ length: 9 }, (__, n) => ({ id: `long-action-${i}-${n}`, type: 'action', text: `LONG_${i}_${n} ${'镜头越过窗边，停在桌面上。'.repeat(3 + (i + n) % 5)}` })),
+    ]).flat();
+    project.beats = [{ id: 'long-image', kind: 'image', title: '第三十场参考', text: '', img: image, color: '#fff', x: 860, y: 26000 }];
+    await loadProject();
+    await pause(400);
+    win.webContents.send('menu:action', 'file:exportPdf');
+    for(let i=0;i<1200 && outputs.length<6 && !errors.length;i++) await pause(50);
+    assert.equal(outputs.length, 6, errors.join('\n') || '长剧本创作版导出失败');
+    const longFile = path.join(out, 'long-creative.html');
+    fs.writeFileSync(longFile, lastOptions.html);
+    await proof.loadFile(longFile);
+    const shown = await proof.webContents.executeJavaScript(`[...document.querySelectorAll('.export-sheet')].map(sheet => { const box = sheet.getBoundingClientRect(); return [...sheet.querySelectorAll('.script-flow .sc-el')].filter(el => { const r = el.getBoundingClientRect(); return el.textContent && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }).map(el => el.dataset.id); })`);
+    assert.ok(shown.length > 1, '长剧本必须切成几张长页');
+    assert.deepEqual(shown.flat(), project.elements.map(element => element.id), '每段都要完整露出来一次，顺序不变');
+    assert.equal(pdfPages(outputs[5]), shown.length, 'PDF 页数和长页数一致，没有空白页');
+    console.log(`PASS 长剧本创作版切成 ${shown.length} 张长页，${shown.flat().length} 段各出现一次、顺序不变`);
+    // 预览里打开「对照」后导出，就是双语对照稿：译文要真的印出来，不能只留出空白。
+    project.beats = [];
+    project.elements = Array.from({ length: 12 }, (_, i) => [
+      { id: `scene-${i + 1}`, type: 'scene_heading', text: `内景 双语${i + 1} 夜`, tr: { ja: { text: `屋内 二言語${i + 11} 夜`, srcHash: '0' } } },
+      { id: `bi-action-${i}`, type: 'action', text: `第${i + 1}段合成动作。`.repeat(6), tr: { ja: { text: `${i + 11}番目の動作、"引用"と\\記号。`, srcHash: '0' } } },
+    ]).flat();
+    await loadProject();
+    await run(`[...document.querySelectorAll('.toolbar__views button')].find(button => button.textContent.includes('预览')).click()`);
+    await until('!!document.querySelector(".preview[data-ready=true]")');
+    await run(`(() => { const select = document.querySelector('.preview__translation select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'ja'); select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until('document.querySelectorAll(".preview .sc-el[data-tr]").length === 24 && !!document.querySelector(".preview[data-ready=true]")');
+    win.webContents.send('menu:action', 'file:exportPrintPdf');
+    for(let i=0;i<400 && outputs.length<7 && !errors.length;i++) await pause(50);
+    assert.equal(outputs.length, 7, errors.join('\n') || '双语对照稿导出失败');
+    const bilingualFile = path.join(out, 'bilingual.html');
+    fs.writeFileSync(bilingualFile, lastOptions.html);
+    await proof.loadFile(bilingualFile);
+    const bilingual = await proof.webContents.executeJavaScript('document.body.innerText');
+    for (const element of project.elements) assert.equal(bilingual.split(element.tr.ja.text).length, 2, `译文要印出来一次：${element.tr.ja.text}`);
+    console.log('PASS 双语对照稿的 24 段译文都在冻结的页面里，各出现一次');
     console.log(`RESULT ${out}`);
     proof.destroy();app.exit(0);
   } catch(e) {

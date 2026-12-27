@@ -424,6 +424,7 @@ export default function App() {
         {dialog === 'title' ? <TitlePageDialog onClose={closeDialog} session={modalSession.current!} /> : null}
         {dialog === 'review' && reviewContext ? <RevisionWorkspaceDialog onClose={closeDialog} session={modalSession.current!} context={reviewContext} /> : null}
         <ChoiceDialogHost />
+        {commands.isExporting ? <div className="toast toast--busy" role="status">正在导出 PDF…</div> : null}
         {toast ? <Toast key={toast.ts} text={toast.text} kind={toast.kind} /> : null}
       </div>
     </PaginationProvider>

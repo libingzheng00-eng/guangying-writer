@@ -36,8 +36,8 @@ const deferred = () => { let resolve; const promise = new Promise(yes => { resol
         if (args.importer === path.join(repo, 'src/app/useCommands.ts')) return { path: args.path, namespace: 'pdf-stub' };
       });
       build.onLoad({ filter: /.*/, namespace: 'pdf-stub' }, args => ({ loader: 'ts', contents: args.path.endsWith('creativePdf')
-        ? `export function buildCreativePdf(node: HTMLElement) { globalThis.__pdfSnapshots.push(['creative', node.dataset.paginationKey]); return { mode: 'creative', pageSize: { width: 1, height: 1 }, html: '<section class="export-sheet"></section>' }; }`
-        : `export function buildPrintPdf(node: HTMLElement) { globalThis.__pdfSnapshots.push(['print', node.dataset.paginationKey]); return { mode: 'print', pageSize: { width: 1, height: 1 }, html: '<section class="print-sheet"></section>' }; }` }));
+        ? `export async function buildCreativePdf(node: HTMLElement, rest: () => Promise<void>) { globalThis.__pdfSnapshots.push(['creative', node.dataset.paginationKey]); await globalThis.__whileFreezing?.(rest); return { mode: 'creative', pageSize: { width: 1, height: 1 }, html: '<section class="export-sheet"></section>' }; }`
+        : `export async function buildPrintPdf(node: HTMLElement, rest: () => Promise<void>) { globalThis.__pdfSnapshots.push(['print', node.dataset.paginationKey]); await globalThis.__whileFreezing?.(rest); return { mode: 'print', pageSize: { width: 1, height: 1 }, html: '<section class="print-sheet"></section>' }; }` }));
     } }],
   });
   const filename = path.join(repo, '.export-races-memory.cjs');
@@ -70,7 +70,7 @@ const deferred = () => { let resolve; const promise = new Promise(yes => { resol
   const reset = (view = 'board') => {
     state().loadProject(fixture(), null);
     useStore.setState({ view, pdfExportMode: null, toast: null });
-    exports.length = 0; globalThis.__pdfSnapshots.length = 0; nativeResult = null; stage.innerHTML = '';
+    exports.length = 0; globalThis.__pdfSnapshots.length = 0; globalThis.__whileFreezing = undefined; nativeResult = null; stage.innerHTML = '';
   };
 
   reset();
@@ -128,6 +128,38 @@ const deferred = () => { let resolve; const promise = new Promise(yes => { resol
   nativeResult.resolve('/synthetic/out.pdf');
   await act(async () => { await first; });
   check('first export still completes', [state().pdfExportMode, state().toast.kind], [null, 'ok']);
+
+  // 版面抄完就回到原来的页面，选位置、生成文件的几秒里照常可以写。
+  reset('write');
+  mountReady('print');
+  nativeResult = deferred();
+  await act(async () => { running = commands.exportPdf('print'); await tick(20); });
+  check('the author is back on their own page while the file is being made', [exports, state().view, state().pdfExportMode, commands.isExporting], [['print'], 'write', null, true]);
+  await act(async () => { await commands.exportPdf('print'); });
+  check('the export button stays guarded until the file is finished', exports, ['print']);
+  await act(async () => { state().setText('x-1', '生成文件时接着写'); nativeResult.resolve('/synthetic/out.pdf'); await running; });
+  check('writing on does not cancel the file and the notice names the earlier version', [state().toast.kind, state().toast.text.includes('先前版本'), state().project.elements[0].text], ['ok', true, '生成文件时接着写']);
+  check('the exporting notice goes away', commands.isExporting, false);
+
+  // 长剧本分段抄写：中途改了稿子或外观，前后不能拼成两种样子。
+  const pausedFreeze = () => { const gate = deferred(); globalThis.__whileFreezing = async rest => { await gate.promise; await tick(12); await rest(); }; return gate; };
+  for (const [label, change, message] of [
+    ['typing between two slices aborts the snapshot', () => state().setText('x-1', '抄到一半改的字'), '请重新导出'],
+    ['switching day and night between two slices aborts the snapshot', () => state().setAppTheme(state().appTheme === 'day' ? 'night' : 'day'), '外观已经改变'],
+  ]) {
+    reset();
+    mountReady('print');
+    const gate = pausedFreeze();
+    await act(async () => { running = commands.exportPdf('print'); await tick(20); });
+    await act(async () => { change(); gate.resolve(); await running; });
+    check(label, [exports, state().toast.kind, state().toast.text.includes(message), state().pdfExportMode, commands.isExporting], [[], 'error', true, null, false]);
+  }
+  reset();
+  mountReady('print');
+  const calm = pausedFreeze();
+  await act(async () => { running = commands.exportPdf('print'); await tick(20); });
+  await act(async () => { calm.resolve(); await running; });
+  check('nothing changed between slices: the export goes through', [exports, state().toast.kind], [['print'], 'ok']);
 
   reset();
   await act(async () => { await commands.exportAs('txt'); });

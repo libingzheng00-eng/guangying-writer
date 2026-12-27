@@ -48,6 +48,7 @@ const suites = [
   'input-performance-test.cjs',
   'pagination-safety-test.cjs',
   'pdf-transport-test.cjs',
+  'pdf-snapshot-test.cjs',
   'studio-theme-test.cjs',
   'appearance-test.cjs',
   'outline-reorder-test.cjs',

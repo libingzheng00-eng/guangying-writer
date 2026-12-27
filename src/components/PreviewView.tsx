@@ -56,12 +56,11 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
   // 核心红线：这里仅为 A4 纯文本打印。含卡片的创作版由写作布局导出，
   // 保留图片与正文的原位置关系，禁止把卡片统一搬到文末附页。
 
-  // 先画前几页，其余随后分批补上；导出时一次画全。没画全之前不能声明就绪，否则 PDF 会缺页。
+  // 先画前几页，其余随后分批补上。没画全之前不能声明就绪，否则 PDF 会缺页；导出会等到画全再开始抄。
   // 重新分页时已经画出的页不收回，正在看的位置不会跳。
   const exporting = useStore((s) => !!s.pdfExportMode);
   const documentEpoch = useStore((s) => s.documentEpoch);
-  const gradual = useGradualCount(pages.length, { first: 3, step: 8, resetKey: documentEpoch });
-  const mounted = exporting ? pages.length : gradual;
+  const mounted = useGradualCount(pages.length, { first: 3, step: 8, resetKey: documentEpoch });
   const ready = readyKey === `${version}:A4` && mounted === pages.length;
 
   return (

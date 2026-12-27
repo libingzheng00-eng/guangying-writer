@@ -154,7 +154,7 @@ function freeze(value) { if (value && typeof value === 'object') { Object.values
   setRect(document.querySelector('.writing-material-card'), 700, 17800, 250, 100);
   setRect(document.querySelector('[data-export-exclude] .sc-el'), 50000, 0, 50000, 40000);
   const sourceBefore = document.body.innerHTML;
-  const creative = api.buildCreativePdf(canvas);
+  const creative = await api.buildCreativePdf(canvas);
   const captured = new JSDOM(creative.html);
   for (const secret of secrets) check(`creative snapshot excludes ${secret} entirely`, creative.html.includes(secret), false);
   check('creative materials remain present', creative.html.includes('KEEP_MATERIAL_NOTE'));
@@ -166,7 +166,7 @@ function freeze(value) { if (value && typeof value === 'object') { Object.values
   setRect(document.querySelector('[data-id=heading]'), 0, 0, 600, 20);
   const openingAction = document.createElement('div'); openingAction.className = 'sc-el'; openingAction.dataset.type = 'action'; openingAction.textContent = 'PUBLIC_OPENING';
   flow.insertBefore(openingAction, document.querySelector('[data-id=cue]')); setRect(openingAction, 0, 50, 600, 100);
-  const cueSnapshot = new JSDOM(api.buildCreativePdf(canvas).html);
+  const cueSnapshot = new JSDOM((await api.buildCreativePdf(canvas)).html);
   check('long scene cut protects cue even far from scene heading', cueSnapshot.window.document.querySelector('.export-sheet').style.height, '17950px');
   cueSnapshot.window.close();
 
@@ -179,7 +179,7 @@ function freeze(value) { if (value && typeof value === 'object') { Object.values
       setRect(node, side * 300, top, 300, index % 2 ? 100 : 20);
     }
   }
-  const dualSnapshot = new JSDOM(api.buildCreativePdf(canvas).html);
+  const dualSnapshot = new JSDOM((await api.buildCreativePdf(canvas)).html);
   check('tall dual row stays exportable without binding entire row to heading', dualSnapshot.window.document.querySelector('.export-sheet').style.height, '17950px');
   check('both dual columns survive semantic protection', ['LEFT_NEXT_SPEECH', 'RIGHT_NEXT_SPEECH'].every(text => dualSnapshot.window.document.body.textContent.includes(text)));
   dualSnapshot.window.close();

@@ -1027,7 +1027,8 @@ export function Editor() {
   function renderBlock(el: ScriptElement, half: boolean) {
     const isScene = el.type === 'scene_heading';
     const contdSuffix = settings.contdCharacter !== false && writingDerivation.contdCharacters.has(el) ? CONTD_SUFFIX : undefined;
-    const selected = selectMode ? writingIdSet.has(el.id) : activeId === el.id;
+    // 当前段落的底色是给写作时看的，导出创作版时不印进去。
+    const selected = !pdfExportMode && (selectMode ? writingIdSet.has(el.id) : activeId === el.id);
     const revColor = settings.revisionMode && el.rev ? revMap[el.rev] : undefined;
     const numbered = isScene && settings.autoNumberScenes;
     const left = numbered && showSceneNumber('left') ? sceneNo[el.id] : undefined;
