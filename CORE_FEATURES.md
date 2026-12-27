@@ -13,10 +13,12 @@
 - **向前兼容（alpha.18.17）**：本版不认识的工程级、正文元素和卡片字段必须原样保留，并在保存时写回原位置；它们不显示、不导出，原型链保留名直接拒绝。新增工程字段时把 `FORMAT_REVISION` 加一；打开修订号更高的文件前先用具名选项询问。专项：`forward-compat-test.cjs`。
 - **人物线（alpha.18.17）**：只读阅读视图，数据在可选 `characterWorkspace` 中，人物笔记复用普通批注；登记、纠正和笔记都是可撤销的独立事务，不改正文、不进入正式导出。详见 [人物线说明](docs/features/CHARACTER_LINES.md)。专项：character-lines-model / store / ui、character-navigation，原生 `character-lines-native.cjs`。
 - 首次启动模板保持空白；仓库、测试、发布包不得含用户剧本、自动保存、导出稿或真实人物资料。
-- 保存、另存为、打开、导入文本/FDX，导出 PDF/FDX/文本/Markdown/HTML 都必须可用。导入时必须用写明后果的选项（追加 / 替换整个剧本 / 不导入），Esc 和点击背景等于不导入；不得再用「取消」表示替换。专项：file-commands / choice-dialog-ui。
-- 保存使用不可变快照和文档epoch校验：保存中有新输入仍dirty，切稿后旧结果不绑定新稿；重复保存不得并发。新建/打开重置文档历史，保存不清历史。打开替换前必须确认丢弃未保存修改，包括对话框等待时的新输入；取消/过期结果保留工程及历史。FDX/TXT/MD导入后第一次保存选新zhsp路径，不能覆盖源文件为另一格式；异步图片不得落入后来打开的同ID文档。另存为后的新路径须写入自动保存，不推迟已挂起的正文保存。专项：file-commands / autosave-path / history / zhsp-compat。
+- 保存、另存为、打开、导入 Word/文本/FDX，导出 PDF/FDX/文本/Markdown/HTML 都必须可用。导入时必须用写明后果的选项（追加 / 替换整个剧本 / 不导入），Esc 和点击背景等于不导入；不得再用「取消」表示替换。专项：file-commands / choice-dialog-ui。
+- 保存使用不可变快照和文档epoch校验：保存中有新输入仍dirty，切稿后旧结果不绑定新稿；重复保存不得并发。新建/打开重置文档历史，保存不清历史。打开替换前必须确认丢弃未保存修改，包括对话框等待时的新输入；取消/过期结果保留工程及历史。FDX/Word/TXT/MD导入后第一次保存选新zhsp路径，不能覆盖源文件为另一格式；异步图片不得落入后来打开的同ID文档。另存为后的新路径须写入自动保存，不推迟已挂起的正文保存。专项：file-commands / autosave-path / history / zhsp-compat。
+- **旧稿导入（2026-12-27）**：打开和导入必须能读 .docx、FDX、MD，以及 UTF-8 / GBK / UTF-16 的 TXT；.doc、.wps 和加密文件要说明怎样另存，不能读成乱码。识别只给段落归类，不改写、不丢正文：会去掉的只有已由段落类型表达的记号（行首的 △、人物名后的冒号），以及和自动场号完全一致的手写场号；拿不准的行留作动作。手写场号对不上自动场号时全稿原样保留，并在还没有其他场次的工程里关掉自动场号。只读作者选中的文件，不改原稿，也不因此得到改写原稿的授权。专项：draft-import / file-commands。
 - 自动保存和重启恢复必须保留正文、卡片和文件关联；手动保存继续写入兼容 `.zhsp`。当前 `guangying:autosave` 兼容同一数据目录中的旧 `mojiang:autosave`；这不等于跨应用数据目录已自动迁移。更改应用名称/标识/数据目录前必须单独设计迁移并验证，不得使旧草稿“消失”。
 - **自动恢复与关闭红线（2026-10-07）**：自动恢复只保存一份最新快照，不等于成功保存磁盘 `.zhsp`，也不能清 dirty 或撤销历史。保持约900ms停笔调度，连续修改最长约30秒触发一次写入；文件关联变化不得推迟已挂起任务。恢复点状态独立于工程，容量/读取/写入失败必须明确提示，不伪装成功。坏载荷必须先保留原始字符串再允许替换；保留失败或保留槽已含另一份坏载荷时，不得覆盖原载荷。恢复可用工程后保守标 dirty；未确认工程草稿、dirty、保存进行中或恢复写入失败均须保护关闭，默认继续写作。该保护不能被自动化脚本移除来制造绿灯。专项：autosave-recovery / autosave-path / file-commands / 实际关闭与恢复。
+- **恢复点的硬盘副本（2026-12-27）**：localStorage 由 Chromium 自行安排落盘，写作中可能晚一分钟以上，所以同一份快照再由主进程原子写入数据目录的 `recovery-v1.json`（临时文件、fsync、改名，仅本人可读）。状态栏的时间只在硬盘确认写好以后出现，用的是那份内容的时间；硬盘写不进去就显示失败，不能因为 localStorage 成功而显示时间。启动时按只增不减的序号取两份中较新的一份，不用时钟；旧版本留下的快照没有序号，用指纹判断硬盘副本是不是接着它写的。读不懂的硬盘副本改名保留，不覆盖。读完之前不能新建或打开。原有存储键和数据目录不变。专项：recovery-disk / autosave-recovery / 实际强制结束后重开。
 - **工程落盘红线（2026-10-07）**：`.zhsp` 在目标同目录独占创建临时文件，写入与文件 fsync 完成后再 rename；已有工程先生成一份上一版备份，不能先截断或删除原稿。保存队列、目标/备份身份校验及失败清理只作用于本次创建的临时文件。保留普通 POSIX mode，不承诺保留 ACL/xattr，不声称跨进程锁或任意文件系统断电保证。rename 已完成但目录同步失败时，须报告耐久性警告而非假报“未保存”；备份为同目录 `<文件名>.guangying-backup`，不是无限历史。专项：project-save / project-save-ipc / file-commands；取消/失败不清 dirty，不把异常中的工程或路径内容回显。
 
 ## 二、写作是第一优先级
@@ -25,6 +27,8 @@
 - 固定正向顺序为：动作 → 人物 → 括号提示 → 对白 → 转场 → 镜头 → 场次标题 → 常规文本 → 备忘 → 动作；Shift+Tab 反向。`⌘/Ctrl+Shift+N` 在备忘与该段上次非备忘类型间往返，不能篡改正文。
 - 回车节奏：场次标题后为动作；动作后仍为动作；人物后为对白；对白后为人物。
 - **编辑事务红线（alpha.18.10）**：段中回车必须把尾部移动到下一段，原段不可残留副本；加粗、斜体和软换行处光标偏移同样正确。聚焦中的正文也必须响应撤销/重做与结构变更，不能用“正在聚焦”跳过 DOM 同步；正常输入与组合输入时，内容一致则不得重写 DOM。
+- 新建剧本后光标必须已在第一行，立刻输入的字不能丢（2026-12-27）。专项：draft-import。
+- **粘贴整段旧稿（2026-12-27，用户明确批准的新契约）**：多行纯文本看起来是剧本时（至少三行，并且有场次标题，或同一个人物说了不止一次话），弹一次选择：按剧本分段 / 原样粘贴 / 不粘贴，Esc 等于不粘贴。没有选择之前不改动工程；分段是一步撤销，光标前后原有的字各自留成一段。散文、清单、一两行台词、软件内部的复制粘贴、粘贴进备忘都不弹，照旧按字面处理。专项：draft-import / clipboard-ui。
 - 复制只读取选中文字，不制造历史；剪切、粘贴与跨段选区替换必须是单次可撤销事务，不与前后打字合并，不允许模型已撤销但屏幕仍留旧字。纯文本粘贴须保留 `< > &` 等字面字符与换行，不当作 HTML 执行。不得混用原生插入与 store 更新造成二次写入。专项：`editing-test.cjs`、隔离运行的 `editing-electron.cjs`。
 - **撤销/剪贴板路由红线（2026-10-07）**：键盘、工具栏、原生菜单与beforeinput必须共用 `runEditHistory`；正文禁止原生DOM undo，明确标记的未提交UI草稿不得顺带撤销工程。持续同段输入合并有1500ms停顿阈值和5000ms绝对组上限，保留120事务上限；光标移动、IME、格式/结构修改须分组。复制/无变化不清redo。Enter撤销和重做须恢复相应原段/新段与光标。内部多段剪贴板保留类型和基础格式、单片段保留目标类型，载荷仅type/html，不带ID/双列/图片/关系；非法载荷回退字面文本、空载荷不删选区。组合期不得绕过统一路径原生剪切/粘贴；双列视觉与正文顺序不一致的跨栏范围必须拒绝并提示，不能放松连续范围校验误删中间内容。专项：clipboard-format / clipboard-ui / history / editing / writing-range-integrity / native-draft-history。
 - 全文查找使用独立面板，可按 ⌘/Ctrl+F 打开、Enter/Shift+Enter 定位上下处、Esc 关闭；覆盖正文九类元素与备忘，支持大小写选项。高亮只能是浏览器绘制，不写入正文 HTML、工程、撤销栈或 PDF；未打开查找时不得运行全文匹配。专项：`search-test.cjs` / `search-ui-test.cjs` / `search-electron.cjs`。
@@ -105,6 +109,8 @@ node scripts/zhsp-compat-test.cjs
 node scripts/history-test.cjs
 node scripts/input-performance-test.cjs
 node scripts/autosave-recovery-test.cjs
+node scripts/recovery-disk-test.cjs
+node scripts/draft-import-test.cjs
 node scripts/project-save-test.cjs
 node scripts/project-save-ipc-test.cjs
 node scripts/electron-security-test.cjs
@@ -141,7 +147,8 @@ node scripts/progress-bands-test.cjs
 | 自由板独立坐标、组拖动磁吸、圆点拖拽 / L 连线与线/卡互斥删除 | `boardWorkspace.ts`、`BoardView.tsx`、`store.ts`、`zhsp.ts` | board-workspace-model / board-workspace-ui / board-polish / 真实鼠标 |
 | 大纲整场拖动、场景故事信息同步编辑 | `outline.ts`、`Sidebar.tsx`、`BoardView.tsx`、`CardsView.tsx` | outline-reorder / scene-notes / 实机拖放与输入 |
 | 工程兼容、空白启动、保存恢复 | `src/io/zhsp.ts`、`src/model/sample.ts`、`src/App.tsx`、`electron/main.js` | zhsp-compat / core-guard / 隔离用户目录启动保存重开 |
-| 单快照恢复、坏载荷保护、恢复失败与关闭提示 | `src/app/autosaveStorage.ts`、`autosaveSubscription.ts`、`recoveryStatus.ts`、`src/App.tsx`、`StatusBar.tsx`、`electron/main.js` | autosave-recovery / autosave-path / 真机关闭与恢复 |
+| 单快照恢复、硬盘副本、坏载荷保护、恢复失败与关闭提示 | `src/app/autosaveStorage.ts`、`autosaveSubscription.ts`、`recoverySession.ts`、`recoveryStatus.ts`、`src/App.tsx`、`StatusBar.tsx`、`electron/recoveryFile.js`、`electron/main.js` | autosave-recovery / recovery-disk / autosave-path / 真机关闭、强制结束与恢复 |
+| 旧稿识别、文件编码与 Word 读取、粘贴分段、新建后光标 | `src/io/draftText.ts`、`wordText.ts`、`draftFile.ts`、`src/app/pasteDraft.ts`、`useCommands.ts`、`electron/draftFile.js` | draft-import / file-commands / clipboard-ui / 实机打开 Word 与 GBK 文本 |
 | 工程临时落盘、上一版备份、原子替换与 IPC 结果 | `electron/projectSave.js`、`electron/main.js`、`src/app/useCommands.ts` | project-save / project-save-ipc / file-commands / 独立临时工程实测 |
 | 只读元素/续说派生与快捷输入目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts`、`Editor.tsx`、`PaginationProvider.tsx` | writing-derivation / smarttype / writing / 长稿与原生输入 |
 | 场景进度与跳转、角色改名同步 | `ProgressBar.tsx`、`progress.ts`、`ReportsView.tsx`、`store.ts` | writing / render / history / 实机跳转 |
