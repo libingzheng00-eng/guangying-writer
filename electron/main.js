@@ -74,6 +74,11 @@ function createWindow() {
   });
   secureWindow(win);
   win.webContents.on('did-navigate', () => pendingOpens.clear());
+  // 窗口自己的底色跟着界面的日间、夜间走。网页还没画到的地方（刚启动、正在拉大窗口）露出来的就是它，
+  // 一直是浅色的话，夜间会闪一下白。
+  win.webContents.on('did-change-theme-color', (_event, color) => {
+    if (color && win && !win.isDestroyed()) win.setBackgroundColor(color);
+  });
 
   win.once('ready-to-show', () => win.show());
   // beforeunload first flushes the latest recovery point in the renderer.

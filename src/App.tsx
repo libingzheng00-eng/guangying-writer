@@ -83,9 +83,8 @@ export default function App() {
   const commands = useCommands({ onActivate: activateProject, beforeReplace: () => { contextSubscription.current?.flush(); } });
   const isSaving = commands.isSaving;
   // 与工作台共用纯色背景；仅改变显示，不改变稿纸或素材的坐标。
-  const writeBg = appTheme === 'day'
-    ? 'linear-gradient(#f7f7f8, #f7f7f8)'
-    : 'linear-gradient(#111113, #111113)';
+  const backdrop = appTheme === 'day' ? '#f7f7f8' : '#111113';
+  const writeBg = `linear-gradient(${backdrop}, ${backdrop})`;
 
   /* 启动：读取自动保存或示例剧本 */
   useEffect(() => {
@@ -395,6 +394,8 @@ export default function App() {
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { delete node.dataset.still; }); });
     return () => { cancelAnimationFrame(frame); delete node.dataset.still; };
   }, [appTheme]);
+  // 窗口自己的底色也跟着换（主进程听 theme-color）：夜间启动、拉大窗口时，边上不会先露出一块白。
+  useLayoutEffect(() => { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', backdrop); }, [backdrop]);
 
   return (
     <PaginationProvider view={shownView}>
