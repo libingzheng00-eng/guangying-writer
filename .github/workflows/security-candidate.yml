@@ -14,8 +14,8 @@ concurrency:
 jobs:
   macos-security:
     name: security-macos-arm64
-    # Standard macos-14 is arm64; additionally verify the actual Node architecture.
-    runs-on: macos-14
+    # Standard macos-15 is arm64; additionally verify the actual Node architecture.
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
