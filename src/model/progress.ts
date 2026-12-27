@@ -160,3 +160,36 @@ export function normalizeTargetPages(input: unknown): number | undefined {
   if (input > 9999) return 9999;
   return Math.round(input);
 }
+
+/** 场号在 10px 字号下大约占多宽：数字和字母窄，汉字是一个整字；另加左侧 4px 起笔和 3px 间隔。 */
+const sceneLabelWidth = (label: string) => 7 + Array.from(label).reduce((sum, ch) => sum + (/[\u2e80-\uffef]/.test(ch) ? 10 : /[-.·]/.test(ch) ? 4 : 5.8), 0);
+
+/**
+ * 场次条里哪些场号写得下。场次多时一格只有几个像素，硬塞的结果是 100 场以后全都只露出一个“1”。
+ * 按 1、2、5、10… 的间隔找最密而又基本互不相碰的一档，个别仍会碰到的省去；第一场总是写。
+ * 只决定场号写不写出来：每一格的宽度、颜色、提示和点击都不变。
+ * @param widths 每一格的实际像素宽度，顺序与 labels 相同
+ */
+export function readableSceneLabels(labels: readonly string[], widths: readonly number[]): boolean[] {
+  const lefts: number[] = [];
+  let x = 0;
+  for (const width of widths) { lefts.push(x); x += width; }
+  const place = (step: number) => {
+    const shown = labels.map(() => false);
+    let wanted = 0, dropped = 0, right = 0;
+    labels.forEach((label, index) => {
+      if (index !== 0 && (index + 1) % step !== 0) return;
+      wanted += 1;
+      if (lefts[index] < right || lefts[index] + sceneLabelWidth(label) > x + 3) { dropped += 1; return; }
+      shown[index] = true;
+      right = lefts[index] + sceneLabelWidth(label);
+    });
+    return { shown, crowded: dropped > wanted * 0.2 };
+  };
+  let result = place(1);
+  for (const step of [2, 5, 10, 20, 50, 100]) {
+    if (!result.crowded) break;
+    result = place(step);
+  }
+  return result.shown;
+}

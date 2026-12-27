@@ -4,6 +4,7 @@ import { usePagination } from '../hooks/PaginationProvider';
 import {
   computeSceneBands,
   sceneBandPercent,
+  readableSceneLabels,
   overPages as computeOverPages,
   writtenPagesExcludingTitle,
   type SceneBand,
@@ -120,11 +121,18 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
     if (cand) requestFocus(cand.id, 'start');
   };
 
+  const [stripRef, stripWidth] = useSettledWidth();
+  const bandPercents = useMemo(() => sceneBands.map((scene) => sceneBandPercent(scene.pct, writtenPages, target)), [sceneBands, writtenPages, target]);
+  const labelShown = useMemo(
+    () => stripWidth ? readableSceneLabels(sceneBands.map((scene) => scene.number), bandPercents.map(({ renderPct }) => renderPct / 100 * stripWidth)) : null,
+    [sceneBands, bandPercents, stripWidth],
+  );
+
   // 场景按钮只随占比、页数、目标和当前场变化；打字时的即时渲染直接复用。
   const bandButtons = useMemo(() => (
     sceneBands.length
       ? sceneBands.map((scene, index) => {
-        const { targetPct, renderPct } = sceneBandPercent(scene.pct, writtenPages, target);
+        const { targetPct, renderPct } = bandPercents[index];
         const percentText = `${targetPct.toFixed(targetPct < 1 ? 1 : 0)}%`;
         const scaleLabel = target > 0 ? '占目标 ' : '占当前剧本 ';
         return (
@@ -138,14 +146,14 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
             aria-label={`第 ${scene.number} 场，${scaleLabel}${percentText}`}
             onClick={() => requestFocus(scene.elementId, 'start', 'start')}
           >
-            <span className="write-progress__scene-no">{scene.number}</span>
+            <span className="write-progress__scene-no" data-crowded={labelShown && !labelShown[index] ? '' : undefined}>{scene.number}</span>
           </button>
         );
       })
       : <span className="write-progress__scenes-empty">暂无场景</span>
     // requestFocus 是商店里的固定函数。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [sceneBands, writtenPages, target, activeSceneIndex]);
+  ), [sceneBands, bandPercents, labelShown, target, activeSceneIndex]);
 
   return (
     <div className="write-progress write-progress--typewriter" ref={rootRef}>
@@ -205,6 +213,7 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div
+        ref={stripRef}
         className={'write-progress__scenes' + (overP > 0 ? ' is-over-target' : '')}
         role="list"
         aria-label={target > 0 ? '场景占目标页数比例' : '场景占当前剧本比例'}
@@ -224,6 +233,25 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
       </button> : null}
     </div>
   );
+}
+
+/** 元素的宽度；窗口拖动、侧栏收放期间不逐帧更新，停下来再给出最后的宽度。 */
+function useSettledWidth(): [React.RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver !== 'function') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setWidth(node.clientWidth), 120);
+    });
+    observer.observe(node);
+    setWidth(node.clientWidth);
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, []);
+  return [ref, width];
 }
 
 /** 进度栏左侧页数框里的目标页数输入：Enter / 失焦生效，Esc 放弃。 */

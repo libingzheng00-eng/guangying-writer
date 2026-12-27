@@ -112,7 +112,10 @@
     box-sizing: border-box;
     justify-content: flex-start;
   }
-  .editor > .write-progress .write-progress__scene-no { margin-left: 4px; }
+  /* 场号可以略微伸进右边一格（那一格的场号已经让出位置），点到伸出去的部分仍算右边那一格。 */
+  .editor > .write-progress .write-progress__scene { overflow: visible; }
+  .editor > .write-progress .write-progress__scene-no { position: relative; z-index: 1; margin-left: 4px; overflow: visible; pointer-events: none; }
+  .editor > .write-progress .write-progress__scene-no[data-crowded] { visibility: hidden; }
   .editor > .write-progress .write-progress__over { position: absolute; right: 0; top: 0; pointer-events: none; }
 
   /* 进度栏收起 / 展开把手：与侧栏把手同一形式，挂在栏底中央；只是本机界面偏好。 */
