@@ -314,8 +314,11 @@ function EditableBlockView(props: EditableBlockProps) {
     .filter(Boolean)
     .join(' ');
 
+  // 正文由浏览器直接改写，React 不知道节点里有什么字。这一行和带场号的外框必须用不同的 key：
+  // 否则换成场次标题时外框会沿用旧节点，原来的字留在场号左边，还会印进创作版 PDF。
   const node = (
     <div
+      key="line"
       ref={setNode}
       className={cls}
       data-id={el.id}
@@ -341,7 +344,7 @@ function EditableBlockView(props: EditableBlockProps) {
 
   if (el.type === 'scene_heading' && sceneNumber && (sceneNumber.left || sceneNumber.right)) {
     return (
-      <div className="sc-scene-row">
+      <div key="row" className="sc-scene-row">
         {sceneNumber.left ? <span className="sc-scene-no sc-scene-no--left">{sceneNumber.left}</span> : null}
         <div className="sc-scene-row__main">{node}</div>
         {sceneNumber.right ? <span className="sc-scene-no sc-scene-no--right">{sceneNumber.right}</span> : null}
