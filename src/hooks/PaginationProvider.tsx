@@ -311,6 +311,8 @@ export function PaginationProvider({ children }: { children: React.ReactNode }) 
   const heights = useRef(new Map<string, MeasuredHeight>());
   const measuredLayout = useRef<MeasureLayout | null>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
+  /** 上一次分页用的正文、版式和锁页；都没变时（只改了卡片、颜色、译名）沿用那一次的结果。 */
+  const paginated = useRef<{ inputs: unknown[]; pages: PaginationResult } | null>(null);
   const [batch, setBatch] = useState<{ request: MeasureRequest; from: number } | null>(null);
 
   useEffect(() => {
@@ -343,8 +345,14 @@ export function PaginationProvider({ children }: { children: React.ReactNode }) 
 
   // 全部量完才分页，并声明这一版可以导出。读者的重画可以被输入打断。
   function finish(request: MeasureRequest) {
-    const measured = paginateMeasured(request.project,
-      new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
+    const { elements, settings, revisions, pageLock, titlePage } = request.project;
+    const inputs = [elements, settings, revisions, pageLock, titlePage.show, request.geo, measuredLayout.current];
+    const known = paginated.current;
+    // 锁场号会改动场号宽度而不改正文，所以只要有段落重新量过就重新分页。
+    const measured = known && !request.pending.length && known.inputs.every((value, index) => Object.is(value, inputs[index])) ? known.pages
+      : paginateMeasured(request.project,
+        new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
+    paginated.current = { inputs, pages: measured };
     startTransition(() => setResult({ ...measured, readyKey: request.key }));
     setPageCount(measured.pages.length);
     // 删掉的段落不再保留高度；只在明显积累时清理。

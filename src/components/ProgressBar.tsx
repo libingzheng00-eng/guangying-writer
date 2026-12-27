@@ -259,13 +259,14 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
     if (!scroller) return;
     let frame = 0;
     // 段落节点列表只在正文变化后重新收集；滚动时不再每帧把几千个节点复制成数组。
-    let collected: { version: number; nodes: HTMLElement[] } | null = null;
+    let collected: { version: number; nodes: HTMLElement[]; byId: Map<string | undefined, HTMLElement> } | null = null;
     const blockNodes = () => {
       const version = useStore.getState().version;
       if (!collected || collected.version !== version || (collected.nodes.length && !collected.nodes[0].isConnected)) {
-        collected = { version, nodes: Array.from(scroller.querySelectorAll<HTMLElement>('.script-flow [data-id]')) };
+        const nodes = Array.from(scroller.querySelectorAll<HTMLElement>('.script-flow [data-id]'));
+        collected = { version, nodes, byId: new Map(nodes.map((node) => [node.dataset.id, node])) };
       }
-      return collected.nodes;
+      return collected;
     };
     const measure = () => {
       frame = 0;
@@ -273,8 +274,8 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
       const view = scroller.getBoundingClientRect();
       const top = view.top + (rootRef.current?.offsetHeight || 0), bottom = view.bottom;
       if (bottom <= top) return;
-      const nodes = blockNodes();
-      const caretNode = caret ? nodes.find((node) => node.dataset.id === caret) : undefined;
+      const { nodes, byId } = blockNodes();
+      const caretNode = caret ? byId.get(caret) : undefined;
       if (caretNode) {
         const box = caretNode.getBoundingClientRect();
         if (box.bottom > top && box.top < bottom) { setPage(0); return; }

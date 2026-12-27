@@ -4,6 +4,20 @@ import { searchScript } from '../model/search';
 import { makeTextRange } from '../utils/dom';
 import { ELEMENT_META } from '../model/elements';
 
+const scriptBlocks = () => Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable'));
+
+/** 给一组文字范围上底色，返回清除函数；浏览器不支持时什么也不做。 */
+function paintHighlight(name: string, ranges: Range[]): (() => void) | undefined {
+  const registry = (window.CSS as typeof CSS & { highlights?: Map<string, unknown> })?.highlights;
+  const HighlightClass = (window as unknown as { Highlight?: new (...ranges: Range[]) => { priority: number } }).Highlight;
+  if (!registry || !HighlightClass) return undefined;
+  const highlight = new HighlightClass(...ranges);
+  // 当前这一处始终盖在“全部命中”的底色之上，与两者谁后登记无关。
+  if (name === 'script-find-current') highlight.priority = 1;
+  registry.set(name, highlight);
+  return () => { if (registry.get(name) === highlight) registry.delete(name); };
+}
+
 /** Search highlights are browser paint only. Replace is an explicit, single-undo store transaction. */
 export function FindPanel({ request, onClose }: { request: number; onClose: () => void }) {
   const elements = useStore(s => s.project.elements);
@@ -22,29 +36,26 @@ export function FindPanel({ request, onClose }: { request: number; onClose: () =
   useEffect(() => { input.current?.focus(); input.current?.select(); }, [request]);
   useEffect(() => { setIndex(0); }, [query, caseSensitive, projectId]);
 
+  // 全部命中的底色只在结果变化时重画；换到下一处只移动当前这一处，长剧本里连按 Enter 才跟手。
   useEffect(() => {
-    const css = window.CSS as typeof CSS & { highlights?: Map<string, unknown> };
-    const HighlightClass = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    const cleanup = () => { css?.highlights?.delete('script-find'); css?.highlights?.delete('script-find-current'); };
-    if (exporting) { cleanup(); return; }
-    const nodes = new Map(Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable')).map(node => [node.dataset.id, node]));
-    const ranges = matches.slice(0, 2000).flatMap(match => {
+    if (exporting) return;
+    const nodes = new Map(scriptBlocks().map(node => [node.dataset.id, node]));
+    return paintHighlight('script-find', matches.slice(0, 2000).flatMap(match => {
       const node = nodes.get(match.elementId);
       return node ? [makeTextRange(node, match.start, match.end)] : [];
-    });
-    if (HighlightClass && css?.highlights) {
-      css.highlights.set('script-find', new HighlightClass(...ranges));
-      const node = current && nodes.get(current.elementId);
-      css.highlights.set('script-find-current', new HighlightClass(...(node ? [makeTextRange(node, current.start, current.end)] : [])));
-    }
-    return cleanup;
-  }, [matches, current, exporting]);
+    }));
+  }, [matches, exporting]);
+  useEffect(() => {
+    if (exporting) return;
+    const node = current && scriptBlocks().find(item => item.dataset.id === current.elementId);
+    return paintHighlight('script-find-current', node ? [makeTextRange(node, current.start, current.end)] : []);
+  }, [current, exporting]);
 
   // Scroll the match itself, including a hit in the middle of a long paragraph.
   // While the author is typing in the script, do not steal their focus or scrolling.
   useEffect(() => {
     if (!current || exporting || !panel.current?.contains(document.activeElement)) return;
-    const node = Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable')).find(node => node.dataset.id === current.elementId);
+    const node = scriptBlocks().find(item => item.dataset.id === current.elementId);
     const editor = document.querySelector<HTMLElement>('.editor');
     if (!node || !editor) return;
     const rect = makeTextRange(node, current.start, current.end).getBoundingClientRect();

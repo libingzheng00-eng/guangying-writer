@@ -1,13 +1,15 @@
-import React, { useDeferredValue, useMemo } from 'react';
+import React, { memo, useDeferredValue, useMemo } from 'react';
 import { RichNoteField } from './RichNoteField';
 import { useStore, type SidebarMode } from '../store/store';
 import { deriveScenes } from '../model/project';
 import { reorderOutlineScene } from '../model/outline';
 import { CARD_COLORS, ELEMENT_META, ELEMENT_ORDER } from '../model/elements';
 import { usePagination } from '../hooks/PaginationProvider';
-import type { ElementType } from '../model/types';
+import type { ElementType, Scene } from '../model/types';
 import { safeDisplayColor } from '../utils/displayValues';
 import { SceneReviewFields } from './SceneReviewFields';
+import { useSceneList } from '../hooks/useSceneList';
+import { useStableActions } from '../hooks/useStableActions';
 
 const TABS: { key: SidebarMode; label: string }[] = [
   { key: 'navigator', label: '导航' },
@@ -52,11 +54,6 @@ export function Sidebar() {
       </div>
     </aside>
   );
-}
-
-function useSceneList() {
-  const project = useStore((s) => s.project);
-  return useMemo(() => deriveScenes(project), [project]);
 }
 
 function NavigatorPanel() {
@@ -131,22 +128,19 @@ function NavigatorPanel() {
   );
 }
 
+const OUTLINE_DRAG_TYPE = 'application/x-guangying-outline-scene';
+
 function OutlinePanel() {
-  const scenes = useSceneList();
+  const scenes = useSceneList(useStore((s) => s.project));
   const updateSceneMeta = useStore((s) => s.updateSceneMeta);
   const requestFocus = useStore((s) => s.requestFocus);
   const setView = useStore((s) => s.setView);
   const drag = React.useRef<{ elementId: string; projectId: string } | null>(null);
   const [draggingId, setDraggingId] = React.useState<string | null>(null);
   const [over, setOver] = React.useState<{ elementId: string; edge: 'before' | 'after' } | null>(null);
-  const dragType = 'application/x-guangying-outline-scene';
   const clearDrag = () => { drag.current = null; setDraggingId(null); setOver(null); };
   const validDrag = (event: React.DragEvent) => drag.current?.projectId === useStore.getState().project.id
-    && Array.from(event.dataTransfer.types).includes(dragType);
-  const edgeAt = (event: React.DragEvent<HTMLDivElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    return event.clientY < bounds.top + bounds.height / 2 ? 'before' as const : 'after' as const;
-  };
+    && Array.from(event.dataTransfer.types).includes(OUTLINE_DRAG_TYPE);
   const move = (sourceId: string, targetId: string, edge: 'before' | 'after') => {
     const state = useStore.getState();
     // 整场排序只提交一次；原位/相邻原位落下不调用 mutate，也不清空重做记录。
@@ -156,92 +150,128 @@ function OutlinePanel() {
       if (elements) project.elements = elements;
     });
   };
+  const actions = useStableActions<OutlineActions>({
+    dragStart: (event, sceneId) => {
+      drag.current = { elementId: sceneId, projectId: useStore.getState().project.id };
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData(OUTLINE_DRAG_TYPE, sceneId);
+      const card = event.currentTarget.closest('.outline-item');
+      if (card && event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(card, 16, 14);
+      setDraggingId(sceneId);
+    },
+    dragEnd: clearDrag,
+    dragOver: (event, sceneId) => {
+      if (!validDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'move';
+      const edge = outlineEdgeAt(event);
+      setOver((previous) => previous?.elementId === sceneId && previous.edge === edge ? previous : { elementId: sceneId, edge });
+    },
+    dragLeave: (sceneId) => setOver((previous) => previous?.elementId === sceneId ? null : previous),
+    drop: (event, sceneId) => {
+      if (!validDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const sourceId = drag.current!.elementId;
+      const edge = outlineEdgeAt(event);
+      clearDrag();
+      move(sourceId, sceneId, edge);
+    },
+    jump: (sceneId) => {
+      requestFocus(sceneId, 'start', 'start');
+      setView('write');
+    },
+    step: (sceneId, direction) => {
+      const neighbor = scenes[scenes.findIndex((scene) => scene.elementId === sceneId) + direction];
+      if (neighbor) move(sceneId, neighbor.elementId, direction < 0 ? 'before' : 'after');
+    },
+    changeTitle: (sceneId, title) => updateSceneMeta(sceneId, { title }),
+    changeSynopsis: (sceneId, synopsis) => updateSceneMeta(sceneId, { synopsis }),
+  });
   return (
     <div className="panel">
       <div className="panel__hint">拖动场号到卡片上/下半部排序；双击场号定位正文</div>
       <div className="panel__list">
         {scenes.map((s) => (
-          <div
-            className={`outline-item${draggingId === s.elementId ? ' is-dragging' : ''}${over?.elementId === s.elementId ? ` is-drop-${over.edge}` : ''}`}
-            key={s.id}
-            data-outline-scene={s.elementId}
-            onDragOverCapture={(event) => {
-              if (!validDrag(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              event.dataTransfer.dropEffect = 'move';
-              const edge = edgeAt(event);
-              setOver((previous) => previous?.elementId === s.elementId && previous.edge === edge ? previous : { elementId: s.elementId, edge });
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                setOver((previous) => previous?.elementId === s.elementId ? null : previous);
-              }
-            }}
-            onDropCapture={(event) => {
-              if (!validDrag(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const sourceId = drag.current!.elementId;
-              const edge = edgeAt(event);
-              clearDrag();
-              move(sourceId, s.elementId, edge);
-            }}
-          >
-            <div className="outline-item__head">
-              <button
-                type="button"
-                className="outline-item__no outline-item__drag"
-                style={{ backgroundColor: safeDisplayColor(s.color) }}
-                draggable
-                aria-label={`拖动第 ${s.number} 场排序`}
-                title="拖动排序；双击定位正文；Alt+↑/↓ 上下移动"
-                onDragStart={(event) => {
-                  drag.current = { elementId: s.elementId, projectId: useStore.getState().project.id };
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData(dragType, s.elementId);
-                  const card = event.currentTarget.closest('.outline-item');
-                  if (card && event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(card, 16, 14);
-                  setDraggingId(s.elementId);
-                }}
-                onDragEnd={clearDrag}
-                onDoubleClick={() => {
-                  requestFocus(s.elementId, 'start', 'start');
-                  setView('write');
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') clearDrag();
-                  if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-                  event.preventDefault();
-                  const before = event.key === 'ArrowUp';
-                  const neighbor = scenes[s.index + (before ? -1 : 1)];
-                  if (neighbor) move(s.elementId, neighbor.elementId, before ? 'before' : 'after');
-                }}
-              >
-                {s.number}
-              </button>
-              <input
-                className="outline-item__title"
-                value={s.title}
-                placeholder={s.heading || '场景标题'}
-                onChange={(e) => updateSceneMeta(s.elementId, { title: e.target.value })}
-              />
-            </div>
-            <RichNoteField
-              className="outline-item__synopsis"
-              value={s.synopsis}
-              label={`第 ${s.number} 场简介`}
-              placeholder="这一场发生了什么？"
-              onChange={(synopsis) => updateSceneMeta(s.elementId, { synopsis })}
-            />
-            <SceneReviewFields scene={s} />
-          </div>
+          <OutlineItem key={s.id} scene={s} dragging={draggingId === s.elementId} drop={over?.elementId === s.elementId ? over.edge : null} actions={actions} />
         ))}
         {!scenes.length ? <div className="panel__empty">还没有场次</div> : null}
       </div>
     </div>
   );
 }
+
+const outlineEdgeAt = (event: React.DragEvent<HTMLDivElement>) => {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  return event.clientY < bounds.top + bounds.height / 2 ? 'before' as const : 'after' as const;
+};
+
+interface OutlineActions extends Record<string, (...args: never[]) => unknown> {
+  dragStart: (event: React.DragEvent<HTMLButtonElement>, sceneId: string) => void;
+  dragEnd: () => void;
+  dragOver: (event: React.DragEvent<HTMLDivElement>, sceneId: string) => void;
+  dragLeave: (sceneId: string) => void;
+  drop: (event: React.DragEvent<HTMLDivElement>, sceneId: string) => void;
+  jump: (sceneId: string) => void;
+  step: (sceneId: string, direction: -1 | 1) => void;
+  changeTitle: (sceneId: string, title: string) => void;
+  changeSynopsis: (sceneId: string, synopsis: string) => void;
+}
+
+/** 大纲里的一场。只在自己的内容或拖动状态变化时重画，写正文时打开着大纲也不拖慢输入。 */
+const OutlineItem = memo(function OutlineItem({ scene, dragging, drop, actions }: {
+  scene: Scene; dragging: boolean; drop: 'before' | 'after' | null; actions: OutlineActions;
+}) {
+  const id = scene.elementId;
+  return (
+    <div
+      className={`outline-item${dragging ? ' is-dragging' : ''}${drop ? ` is-drop-${drop}` : ''}`}
+      data-outline-scene={id}
+      onDragOverCapture={(event) => actions.dragOver(event, id)}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) actions.dragLeave(id);
+      }}
+      onDropCapture={(event) => actions.drop(event, id)}
+    >
+      <div className="outline-item__head">
+        <button
+          type="button"
+          className="outline-item__no outline-item__drag"
+          style={{ backgroundColor: safeDisplayColor(scene.color) }}
+          draggable
+          aria-label={`拖动第 ${scene.number} 场排序`}
+          title="拖动排序；双击定位正文；Alt+↑/↓ 上下移动"
+          onDragStart={(event) => actions.dragStart(event, id)}
+          onDragEnd={() => actions.dragEnd()}
+          onDoubleClick={() => actions.jump(id)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') actions.dragEnd();
+            if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+            event.preventDefault();
+            actions.step(id, event.key === 'ArrowUp' ? -1 : 1);
+          }}
+        >
+          {scene.number}
+        </button>
+        <input
+          className="outline-item__title"
+          value={scene.title}
+          placeholder={scene.heading || '场景标题'}
+          onChange={(e) => actions.changeTitle(id, e.target.value)}
+        />
+      </div>
+      <RichNoteField
+        className="outline-item__synopsis"
+        value={scene.synopsis}
+        label={`第 ${scene.number} 场简介`}
+        placeholder="这一场发生了什么？"
+        onChange={(synopsis) => actions.changeSynopsis(id, synopsis)}
+      />
+      <SceneReviewFields scene={scene} />
+    </div>
+  );
+});
 
 function InspectorPanel() {
   const project = useStore((s) => s.project);
@@ -254,7 +284,7 @@ function InspectorPanel() {
   const removeElement = useStore((s) => s.removeElement);
   const deleteScene = useStore((s) => s.deleteScene);
   const updateSceneMeta = useStore((s) => s.updateSceneMeta);
-  const scenes = useSceneList();
+  const scenes = useSceneList(project);
 
   const el = project.elements.find((e) => e.id === activeId) || null;
   const scene = el ? scenes.find((s) => s.elementId === el.id) : null;
