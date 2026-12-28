@@ -178,18 +178,23 @@ function PlacedBlock({ placed: p, settings, lineHeightPx, revMap, sceneNo }: { p
   const revColor = settings.revisionMode && el.rev ? revMap[el.rev] : undefined;
   // 双列的实测高度已经包含列内各段的 margin；保留其内部排版，
   // 但必须与单列一样服从分页的行窗口及续页偏移，不能每页重画完整双列。
+  // 两栏断在不同的行时，上一页已经露出的、留给下一页的，这一页都不画；和行窗口一样只裁上下。
   const block = p.kind === 'dual' ? (
     <div className="sc-dual-row">
-      <div className="sc-dual-col">
-        {p.elements.filter((e) => (e.dual || 'left') === 'left').map((e) => (
-          <StaticBlock key={e.id} el={e} settings={settings} half />
-        ))}
-      </div>
-      <div className="sc-dual-col">
-        {p.elements.filter((e) => (e.dual || 'left') === 'right').map((e) => (
-          <StaticBlock key={e.id} el={e} settings={settings} half />
-        ))}
-      </div>
+      {(['left', 'right'] as const).map((side, index) => {
+        const shown = p.columns?.[index];
+        return (
+          <div
+            key={side}
+            className="sc-dual-col"
+            style={shown && { clipPath: `inset(${shown.from * lineHeightPx}px -100vw calc(100% - ${shown.to * lineHeightPx}px))` }}
+          >
+            {p.elements.filter((e) => (e.dual || 'left') === side).map((e) => (
+              <StaticBlock key={e.id} el={e} settings={settings} half />
+            ))}
+          </div>
+        );
+      })}
     </div>
   ) : (
     <StaticBlock

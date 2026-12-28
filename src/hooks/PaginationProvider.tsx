@@ -8,6 +8,7 @@ import { stripSceneNumber } from '../utils/text';
 import { fontStackOf } from '../model/elements';
 import { deriveScenes } from '../model/project';
 import { lockedPageLabels } from '../model/locks';
+import { columnEnd, cutDual, type DualBlock, type DualColumns, type DualCut } from '../model/dualBreaks';
 
 const PX_PER_MM = 96 / 25.4;
 const PT_TO_PX = 96 / 72;
@@ -20,6 +21,8 @@ export interface Placed {
   lines?: number;
   /** 跳过前 n 行（续页） */
   skipLines?: number;
+  /** 双列跨页时，左右两栏这一页各露出整组的第几行到第几行；两栏可以断在不同的行 */
+  columns?: { from: number; to: number }[];
   more?: boolean;
   contd?: string;
   spaceBefore: number;
@@ -79,8 +82,9 @@ function buildItems(project: ScriptProject): Item[] {
           kind: 'dual',
           elements: group,
           startIndex,
-          marginTopLines: project.settings.indent[group[0].type]?.spaceBefore ?? 1,
-          keep: 2,
+          // 量到的高度已经含两栏的段前空行，不能再算一遍；一组双列本身是完整的，不必带上后面几行。
+          marginTopLines: 0,
+          keep: 0,
         });
       }
       continue;
@@ -98,11 +102,15 @@ function buildItems(project: ScriptProject): Item[] {
   return out;
 }
 
-/** 根据实测正文高度分页。每次循环必须消费正文行或结束当前页，不能以页数上限截掉内容。 */
+/**
+ * 根据实测正文高度分页。每次循环必须消费正文行或结束当前页，不能以页数上限截掉内容。
+ * dualColumns 是每组双列里各段的实测位置，换页时据此决定两栏各断在哪一行。
+ */
 export function paginateMeasured(
   project: ScriptProject,
   heights: ReadonlyMap<string, number>,
   geometry: Pick<PaginationResult, 'contentHeightPx' | 'contentWidthPx' | 'lineHeightPx'>,
+  dualColumns?: ReadonlyMap<string, DualColumns>,
 ): PaginationResult {
   const finitePositive = (value: number, fallback: number) => Number.isFinite(value) && value > 0 ? value : fallback;
   const lineHeightPx = finitePositive(geometry.lineHeightPx, 18);
@@ -141,17 +149,23 @@ export function paginateMeasured(
   };
 
   const measuredItems = buildItems(project);
-  const linesFor = (item: Item) => Math.max(1, Math.round(finitePositive(heights.get(item.key) || 0, lineHeightPx) / lineHeightPx));
+  // offsetHeight 是整数，而行高常为小数；round 避免测量四舍五入造成虚构末行。
+  const measuredLines = (item: Item) => Math.max(1, Math.round(finitePositive(heights.get(item.key) || 0, lineHeightPx) / lineHeightPx));
+  // 没有量到两栏各段的位置时，两栏都当作不可拆的一整块，只有一页也放不下才断开。
+  const columnsFor = (item: Item): DualColumns => dualColumns?.get(item.key)
+    ?? Array(2).fill([{ element: item.elements[0], top: 0, lines: measuredLines(item) }]);
+  const linesFor = (item: Item) => item.kind === 'dual' ? Math.max(1, ...columnsFor(item).map(columnEnd)) : measuredLines(item);
   const marginFor = (item: Item) => Number.isFinite(item.marginTopLines) ? Math.max(0, item.marginTopLines) : 0;
+  const linesLeft = () => Math.max(0, (contentHeightPx - curH) / lineHeightPx + 1e-7);
+  /** 上一段是场次标题、人物名这类要带着后文的：跟在它后面的双列必须从这一页开始，否则它会单独留在页底。 */
+  const leadsOn = () => !cur.length || (cur[cur.length - 1].kind === 'single' && keepWithNext(cur[cur.length - 1].elements[0]) > 0);
   for (let itemIndex = 0; itemIndex < measuredItems.length; itemIndex += 1) {
     const item = measuredItems[itemIndex];
-    const measured = finitePositive(heights.get(item.key) || 0, lineHeightPx);
-    // offsetHeight 是整数，而行高常为小数；round 避免测量四舍五入造成虚构末行。
-    const totalLines = Math.max(1, Math.round(measured / lineHeightPx));
-    const mtLines = Number.isFinite(item.marginTopLines) ? Math.max(0, item.marginTopLines) : 0;
+    const totalLines = linesFor(item);
+    const mtLines = marginFor(item);
     const isDialogue = item.kind === 'single' && item.elements[0].type === 'dialogue';
-    // 双列也使用统一裁剪窗；允许按行续页，避免长双列把场次标题独留上一页。
-    const splitable = item.kind === 'dual' || canSplit(item.elements[0]);
+    const columns = item.kind === 'dual' ? columnsFor(item) : null;
+    const splitable = canSplit(item.elements[0]);
     const anchor = anchorIndex.get(item.elements[0].id);
     if (anchor !== undefined) {
       if (cur.length) flush();
@@ -160,10 +174,17 @@ export function paginateMeasured(
     if (cur.length && item.keep > 0) {
       let keepLines = mtLines + totalLines;
       let remaining = item.keep;
+      let opens = true;
       for (let nextIndex = itemIndex + 1; nextIndex < measuredItems.length && remaining > 0; nextIndex += 1) {
         const next = measuredItems[nextIndex];
         // 锁定页的起头段落一定另起一页，跟随单元不能跨过它，否则前一段会被单独挤到新页。
         if (anchorIndex.has(next.elements[0].id)) break;
+        if (next.kind === 'dual') {
+          // 双列要看这一页能不能放出像样的一截；放不出，前面这几段跟着它一起挪走。
+          const room = linesLeft() - keepLines;
+          opens = linesFor(next) <= room || (room >= 1 && cutDual(columnsFor(next), [0, 0], 0, room, leadsOn() ? Infinity : linesLeft()) !== null);
+          break;
+        }
         const taken = Math.min(remaining, linesFor(next));
         keepLines += marginFor(next) + taken;
         if (taken < linesFor(next) && next.kind === 'single' && next.elements[0].type === 'dialogue' && project.settings.moreText) keepLines += 1;
@@ -176,19 +197,34 @@ export function paginateMeasured(
         if (taken === linesFor(next) && next.keep === 0) break;
       }
       const keepHeight = keepLines * lineHeightPx;
-      if (curH + keepHeight > contentHeightPx && keepHeight <= contentHeightPx) flush();
+      if (!opens || (curH + keepHeight > contentHeightPx && keepHeight <= contentHeightPx)) flush();
     }
     let start = 0;
+    let from = [0, 0]; // 双列：两栏各自排到第几行
     while (start < totalLines) {
       const rest = totalLines - start;
       let margin = start ? 0 : mtLines;
       let contd = start && isDialogue && project.settings.showContd
         ? contdLabelFor(item, project, prevPageLastCharacter, firstIndexById) : undefined;
-      const availableLines = Math.max(0, Math.floor((contentHeightPx - curH) / lineHeightPx + 1e-7));
+      const room = linesLeft();
+      const availableLines = Math.floor(room);
       const continuationLines = contd ? 1 : 0;
       let take = rest;
       let more = false;
-      if (margin + continuationLines + rest > availableLines) {
+      let next = totalLines;
+      let shown: Placed['columns'];
+      if (columns) {
+        // 双列断在哪里见 dualBreaks.ts。
+        let cut: DualCut | null = { cuts: columns.map(columnEnd), next };
+        if (rest > room) cut = cur.length && room < 1 ? null : cutDual(columns, from, start, room, leadsOn() ? Infinity : room);
+        if (!cut) {
+          flush();
+          continue;
+        }
+        if (start || cut.next < totalLines) shown = cut.cuts.map((to, side) => ({ from: from[side], to }));
+        take = Math.max(...cut.cuts) - start;
+        ({ cuts: from, next } = cut);
+      } else if (margin + continuationLines + rest > availableLines) {
         // 中途断开的对白需要预留 MORE；下一页的 CONT'D 独立预算。
         more = isDialogue && !!project.settings.moreText;
         let fit = Math.floor(availableLines - margin - continuationLines - (more ? 1 : 0));
@@ -205,6 +241,7 @@ export function paginateMeasured(
         }
         take = Math.min(rest, Math.max(1, fit));
         more = more && take < rest;
+        next = start + take;
       }
       const placed: Placed = {
         key: `${item.key}#${start}`,
@@ -212,19 +249,24 @@ export function paginateMeasured(
         elements: item.elements,
         lines: take,
         skipLines: start,
+        columns: shown,
         more,
         contd,
         spaceBefore: margin,
       };
       cur.push(placed);
       curH += (margin + take + (contd ? 1 : 0) + (more ? 1 : 0)) * lineHeightPx;
+      // 双列跨页时，只记这一页露出来的那几段。
+      const elsewhere = new Set(shown?.flatMap((part, side) => columns![side]
+        .filter((block) => block.top > part.to - 1e-6 || block.top + block.lines < part.from + 1e-6).map((block) => block.element.id)));
       // 普通、拆分、强制分页都走同一路径，场景跳页与修订色不再漏记。
       item.elements.forEach((e) => {
+        if (elsewhere.has(e.id)) return;
         if (pageOf[e.id] === undefined) pageOf[e.id] = pages.length;
         if (e.rev && revRank(e.rev) > revRank(curRev || undefined)) curRev = e.rev;
       });
       if (start === 0) breaks.push(item.startIndex);
-      start += take;
+      start = next;
       if (start < totalLines) flush();
     }
   }
@@ -262,6 +304,8 @@ interface MeasuredHeight {
   /** 场号、续说标记这些不在段落对象里、但会影响折行的显示内容 */
   decoration: string;
   height: number;
+  /** 双列：两栏里每一段的位置 */
+  columns?: DualColumns;
 }
 
 interface MeasureRequest {
@@ -353,8 +397,10 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
 
   // 全部量完才分页，并声明这一版可以导出。读者的重画可以被输入打断。
   function finish(request: MeasureRequest) {
+    const known = request.items.map((item) => [item.key, heights.current.get(item.key)] as const);
     const measured = paginateMeasured(request.project,
-      new Map(request.items.map((item) => [item.key, heights.current.get(item.key)?.height ?? 0])), request.geo);
+      new Map(known.map(([key, entry]) => [key, entry?.height ?? 0])), request.geo,
+      new Map(known.flatMap(([key, entry]) => entry?.columns ? [[key, entry.columns] as const] : [])));
     startTransition(() => setSettled({
       pages: { ...measured, readyKey: request.key },
       inputs: paginationInputs(request.project, request.geo, measuredLayout.current?.shownTranslation ?? null, measuredLayout.current?.pixelRatio),
@@ -372,7 +418,8 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
     const { request, from } = batch;
     for (const item of request.pending.slice(from, from + MEASURE_BATCH)) {
       const node = nodes.current.get(item.key);
-      if (node) heights.current.set(item.key, { elements: item.elements, decoration: request.decorationOf(item), height: node.offsetHeight });
+      if (node) heights.current.set(item.key, { elements: item.elements, decoration: request.decorationOf(item), height: node.offsetHeight,
+        columns: item.kind === 'dual' ? measureColumns(node, item.elements, request.geo.lineHeightPx) : undefined });
     }
     const next = from + MEASURE_BATCH;
     // 只推进自己这一轮：量到一半又改了稿，排好的下一批不能把已经作废的旧稿接回来，更不能盖掉新的一轮。
@@ -394,6 +441,18 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
       {children}
     </Ctx.Provider>
   );
+}
+
+/** 双列里每一段从第几行开始、占几行。浏览器按 1/64 像素取整，差一点点的归到整行。 */
+function measureColumns(row: HTMLElement, elements: ScriptElement[], lineHeightPx: number): DualColumns {
+  const origin = row.getBoundingClientRect().top;
+  return ['left', 'right'].map((side, index) => elements
+    .filter((element) => (element.dual || 'left') === side)
+    .map((element, order): DualBlock => {
+      const box = row.children[index].children[order].getBoundingClientRect();
+      const top = (box.top - origin) / lineHeightPx;
+      return { element, top: Math.abs(top - Math.round(top)) < 0.05 ? Math.round(top) : top, lines: Math.max(1, Math.round(box.height / lineHeightPx)) };
+    }));
 }
 
 /** 决定分页结果的全部内容。锁场号会改变场号宽度，换屏幕会改变字宽取整，都算在内。 */
