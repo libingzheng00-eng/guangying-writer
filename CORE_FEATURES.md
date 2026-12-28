@@ -84,7 +84,8 @@
 - 标题页与设置打开后须把焦点移入对话框，Tab/Shift+Tab 在可用控件内闭环并将焦点控件滚入对话框可视区域，Esc 关闭；背景工具栏、正文和底栏暂时 inert，原生查找/视图命令不能偷走焦点。关闭后恢复仍有效的触发控件或原正文选区，不把旧文档选区套到新工程。对话框会话内的撤销不越过打开边界，保留工程保存、恢复与既有历史语义。文件菜单须支持方向键/Home/End、Esc、Tab/Shift+Tab及稳定焦点交接，并在外点、窗口失焦、视图或工程切换后关闭；普通菜单键不能泄漏到板面删除/连线命令。专项：`modal-ui-test.cjs` / `menu-ui-test.cjs`；真实绘制与系统输入仍另验。
 - 左侧导航可收起且可恢复，不应遮挡正文或工具栏。导航标出光标所在的那一场，写到下一场时标记跟过去。
 - **长内容分批出现（2026-12-27，用户要求）**：点视图按钮时按钮当场亮，内容在后台准备好再换上。双语只画画面附近的几组，正在写的那一组不撤；「只看未译」时，正在写的那一行在光标离开前必须留着。预览先画前三页，其余分批补上；没画全之前不得声明就绪，否则 PDF 会缺页。改一处只重画一处：写一张卡的简介、拖一张卡、写一段译文，别的卡片和段落不重画。专项：smooth-ui。
-- **动效（2026-12-27，用户要求）**：动画只动透明度、位移和缩放，不参与排版；稿纸、正文、素材卡坐标、分页和 PDF 不受影响。变化本身当场完成：弹窗、菜单关掉时真的那一个立即拿掉，焦点、快捷键、再次打开都不等动画；留下的影子不能点、读屏不念、不带编号和角色、不进导出。系统开了「减少动态效果」时全部直接到位；导出 PDF 期间全部停住。新增动画走 `styles/motion.css`、`utils/motion.ts`、`utils/glide.ts`，不在组件里各写一套。专项：smooth-ui，另需在真实软件里看。
+- **界面不自己挪位置（2026-12-27，用户要求）**：放大缩小、改字号行距边距、显示译文、开关标题页时，正在看的那一行必须留在原处：光标那一段看得见就守它，否则守窗口中间那一行；停在最开头时不滚动，新出现的标题页要看得见。写作页记下的阅读位置按 100% 折算，换了放大倍数再回来仍是同一段。回车新起的一段、备忘和省略段没有页码，沿用前面最近一段的页，页码、打字机指针和当前场的标记不许闪。页码、段落类型按最宽的留位；有页签的弹窗上沿固定。专项：smooth-ui。
+- **动效（2026-12-27，用户要求）**：动画只动透明度、位移和缩放，不参与排版（唯一例外是弹窗换页签时自己的高度，不牵动稿纸）；稿纸、正文、素材卡坐标、分页和 PDF 不受影响。变化本身当场完成：弹窗、菜单关掉时真的那一个立即拿掉，焦点、快捷键、再次打开都不等动画；留下的影子不能点、读屏不念、不带编号和角色、不进导出。系统开了「减少动态效果」时全部直接到位；导出 PDF 期间全部停住。新增动画走 `styles/motion.css`、`utils/motion.ts`、`utils/glide.ts`，不在组件里各写一套。专项：smooth-ui，另需在真实软件里看。
 
 ## 六、每次提交前至少验证
 
@@ -159,6 +160,7 @@ node scripts/progress-bands-test.cjs
 | 只读元素/续说派生与快捷输入目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts`、`Editor.tsx`、`PaginationProvider.tsx` | writing-derivation / smarttype / writing / 长稿与原生输入 |
 | 长剧本不停顿：只改动到的段落、只量改过的段落、长内容分批出现 | `src/store/structural.ts`、`history.ts`、`PaginationProvider.tsx`、`BilingualView.tsx`、`PreviewView.tsx`、`src/hooks/` | smooth-editing / smooth-ui / input-performance / pagination-safety / 长稿实机 |
 | 动效与减少动态效果、导出时停住 | `src/styles/motion.css`、`src/utils/motion.ts`、`src/utils/glide.ts`、`src/hooks/use*Motion.ts` | smooth-ui / 实机逐帧看 |
+| 放大、改版式时守住正在看的那一行；回车、换页签时不跳 | `src/components/ReadingPlace.tsx`、`Editor.tsx`、`PreviewView.tsx`、`ProgressBar.tsx`、`src/utils/motion.ts` | smooth-ui / writing-context / 实机逐帧量 |
 | 场景进度与跳转、角色改名同步 | `ProgressBar.tsx`、`progress.ts`、`ReportsView.tsx`、`store.ts` | writing / render / history / 实机跳转 |
 
 表中未写完整路径的组件位于 `src/components/`，模型位于 `src/model/`，`useCommands.ts` 位于 `src/app/`。表中的 `store.ts` 指 `src/store/` 下的状态层：业务操作按功能分在 `src/store/slices/` 里，撤销与合并规则在 `src/store/history.ts`。测试入口名称对应 `scripts/` 中同名 `*-test.cjs` 或 `*-electron.cjs` 文件。
