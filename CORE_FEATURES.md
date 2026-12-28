@@ -52,6 +52,7 @@
 - **PDF 红线（用户明确纠正）**：创作版必须所见即所得，按写作画布的实际位置保留正文、图片、声音卡；第五场旁边的参考图仍在第五场旁边。禁止统一移动到文末、生成独立素材附页或另行配对。创作版采用数字画布尺寸，不强制 A4；超长画布切页不可切断卡片或重排其与正文的位置关系。
 - **纯文本打印版**独立按 A4 分页，保留剧本格式且不包含素材卡。导出不得改变工程纸型、卡片坐标、正文内容或撤销栈。
 - **导出回归红线（alpha.18.9）**：人物/括号跟随约束在一组完整短对白结束后停止，不能为了凑两行把后续多组对白整批挪页。图文 HTML 不得拼入巨型 `data:` 页面地址；多 MB 图片必须通过短地址的隔离加载路径导出，失败信息不能包含剧本文本或内嵌图片数据。`pdf-transport-test.cjs` 与实际 `pdf-layout-electron.cjs` 大图用例共同保护。
+- **双列换页（2026-12-29，用户要求）**：预览和 A4 PDF 里，一组双列放不下时接着排到下一页，不整组挪走留下大片空白。两栏可以断在不同的行：下一页从先断的那一栏接着排，另一栏已经露出的几行留空，原来并排的两行翻过页仍然并排；每行字只印一次，不能切成两半。人物名、括号提示、镜头行不能单独留在页底，一段话从中间断开时两页各至少两行；页底只差两三行，或者只是同时说的短对白，整组放在下一页。规则只在 `model/dualBreaks.ts`，只影响显示和打印，不写回工程。专项：pagination-safety、smooth-editing，原生 pdf-layout（逐行核对标记）。
 - 两种导出均等字体与排版就绪；创作版还须等图片解码。缺少 MIME 但可解码的图片也必须保留；损坏图片至少保留原位卡片标题和备注，不得静默丢卡。专项脚本：`scripts/pdf-layout-electron.cjs`，需实际输出 PDF 后检查第五场图文位置和 A4 纸型。
 
 ## 四、故事板与自由板
@@ -149,7 +150,7 @@ node scripts/progress-bands-test.cjs
 | Tab 焦点闭环、备忘往返、正文 Shift 多选 | `src/model/flow.ts`、`Editor.tsx`、`ScriptBlock.tsx` | writing / render / 实机连续 Tab |
 | 空段跨类型/分字段快捷输入、两次 Enter、候选生命周期与原子撤销 | `src/model/smarttype.ts`、`Editor.tsx`、`ScriptBlock.tsx`、`store.ts` | smarttype / smarttype-ui / 实机候选与连续 Tab |
 | 回车移动尾部、剪切粘贴原子撤销、只读全文查找 | `Editor.tsx`、`ScriptBlock.tsx`、`store.ts`、`src/utils/dom.ts`、`FindPanel.tsx`、`search.ts` | editing / search / search-ui / editing-electron / search-electron |
-| 拖入图片、原位卡片创作 PDF、A4 纯文本 | `Editor.tsx`、`src/io/creativePdf.ts`、`useCommands.ts`、`PreviewView.tsx`、`PaginationProvider.tsx`、`electron/pdf.js` | image-drop-electron / pdf-layout-electron / pagination-safety / PDF 渲染检查 |
+| 拖入图片、原位卡片创作 PDF、A4 纯文本 | `Editor.tsx`、`src/io/creativePdf.ts`、`useCommands.ts`、`PreviewView.tsx`、`PaginationProvider.tsx`、`src/model/dualBreaks.ts`、`electron/pdf.js` | image-drop-electron / pdf-layout-electron / pagination-safety / PDF 渲染检查 |
 | 选择、归幕、删除、撤销重做 | `store.ts`、`selection.ts`、`board.ts`、`BoardView.tsx`、`CardsView.tsx` | history / writing / render / 实机拖放 |
 | 自由板独立坐标、组拖动磁吸、圆点拖拽 / L 连线与线/卡互斥删除 | `boardWorkspace.ts`、`BoardView.tsx`、`store.ts`、`zhsp.ts` | board-workspace-model / board-workspace-ui / board-polish / 真实鼠标 |
 | 大纲整场拖动、场景故事信息同步编辑 | `outline.ts`、`Sidebar.tsx`、`BoardView.tsx`、`CardsView.tsx` | outline-reorder / scene-notes / 实机拖放与输入 |

@@ -81,7 +81,7 @@ store：不可变修改 → 历史事务 → project + version + dirty
 | 工程原子落盘与上一版备份 | `electron/projectSave.js`、`electron/main.js` | 渲染器直接写文件、先截断原稿、隐瞒失败 |
 | 只读写作派生与候选目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts` | 改变工程格式、重写分页、使用旧缓存吞掉新改名 |
 | 工程格式兼容 | `src/io/zhsp.ts` | 自动迁移用户坐标、吞掉已知字段 |
-| 分页与 A4 投影 | `PaginationProvider.tsx`、`PreviewView.tsx` | 用自由板布局重排剧本 |
+| 分页与 A4 投影 | `PaginationProvider.tsx`、`PreviewView.tsx`、`src/model/dualBreaks.ts`（双列断在哪一行） | 用自由板布局重排剧本 |
 | 结构共享（没改的段落前后是同一个对象） | `src/store/structural.ts` | 改写已经提交的快照、判断业务是否合法 |
 | 动效 | `src/styles/motion.css`（进出、淡入）、`src/utils/motion.ts`（影子、滚动、溶解）、`src/utils/glide.ts`（换位置）、`src/hooks/useReorderMotion.ts` 等 | 参与排版、推迟真正的状态变化、在组件里另写一套时长和曲线 |
 | 原位创作 PDF | `src/io/creativePdf.ts`、`electron/pdf.js` | 把图片挪到文末、巨型 data 页面 URL |
@@ -205,6 +205,16 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 `deriveWritingElements` 以不可变元素数组为键，共用索引与 CONT'D 判断；设置开关仍在渲染时应用。SmartType reader 以来源字段和活动元素排除规则比较候选目录，动作/对白改动复用解析结果，来源改名/类型/顺序/删除/撤销须失效。缓存是只读运行时投影，不写进工程或历史，不修改 Tab/补全语义。
 
 分页怎么量、长稿为什么不停顿，见下面的“流畅度”。
+
+### 双列换页
+
+一组双列是同时发生的两件事。只看整组的高度，就只能整组挪走，页底空一大块；分屏的戏每页都会这样。改这里以前先知道它为什么这样写：
+
+- **每一段的位置都是量出来的**。`measureColumns` 记下两栏里每一段从第几行开始、占几行。段前空行已经在位置里，双列的 `marginTopLines` 必须是 0，再算一次每组就多空一行。段前可以空半行，行距较紧时一行的段落也比一行高，所以位置会带小数，只有字的上下边才能断。
+- **断在哪里是比出来的**（`model/dualBreaks.ts`）。页底空几行就算几行，拆开一组多算 3 行，从话中间断开每栏再多算 4 行，取最小的；整组挪走的代价就是空出的行数。要调松紧，只改 `ROW_BREAK` 和 `SPEECH_BREAK`。
+- **两栏各断各的，翻过页仍然对齐**。`Placed.columns` 是两栏在这一页各露出第几行到第几行，`PreviewView` 用 `clip-path` 只裁上下。下一页从先断的那一栏接着排（`skipLines`），另一栏开头空几行是有意的。
+- **场次标题带着双列走**。标题后面的双列在这一页放不出像样的一截，标题就一起挪走（`opens`、`leadsOn`）。
+- **页码和修订色只记这一页露出来的段落**，不按整组记。
 
 ### 流畅度
 
