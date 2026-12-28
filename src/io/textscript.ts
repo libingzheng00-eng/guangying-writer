@@ -55,9 +55,18 @@ export function toMarkdown(p: ScriptProject): string {
   let sceneNo = 0;
   let pendingChar = '';
   let pendingParen = '';
+  // 人物名和提示写在同一行。对白中间插了提示、或者连着几段对白时，后面几段没有新的人物名，
+  // 不写一对空的星号；人物、提示后面没有对白，也照样写出来，不能丢。
+  const writeCue = () => {
+    const cue = [pendingChar && `**${pendingChar}**`, pendingParen].filter(Boolean).join(' ');
+    pendingChar = '';
+    pendingParen = '';
+    if (cue) out.push(cue, '');
+  };
   p.elements.forEach((el) => {
     if (el.type === 'note') return;
     const text = plain(el.text).trim();
+    if (el.type !== 'parenthetical' || pendingParen) writeCue();
     switch (el.type) {
       case 'act':
         out.push(`## ${text}`);
@@ -80,12 +89,8 @@ export function toMarkdown(p: ScriptProject): string {
         pendingParen = text;
         break;
       case 'dialogue':
-        out.push(`**${pendingChar}**${pendingParen ? ` ${pendingParen}` : ''}`);
-        out.push('');
         out.push(text.replace(/\n/g, '\n\n'));
         out.push('');
-        pendingChar = '';
-        pendingParen = '';
         break;
       case 'transition':
         out.push(`*${text}*`);
@@ -99,6 +104,7 @@ export function toMarkdown(p: ScriptProject): string {
         break;
     }
   });
+  writeCue();
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
