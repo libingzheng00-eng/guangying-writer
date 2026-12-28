@@ -85,6 +85,14 @@ const deferred = () => { let resolve; const promise = new Promise(yes => { resol
   await act(async () => { await commands.exportPdf('creative'); });
   check('creative export uses the writing canvas snapshot', [exports, state().view], [['creative'], 'write']);
 
+  // 刚放大就导出：稿纸还在半路伸缩，抄之前要先到位。
+  reset('write');
+  let halfway = true, frozenHalfway;
+  mountReady('creative').getAnimations = options => [{ finish: () => { if (options.subtree) halfway = false; } }];
+  globalThis.__whileFreezing = async () => { frozenHalfway = halfway; };
+  await act(async () => { await commands.exportPdf('creative'); });
+  check('motions still running on the page are finished before it is frozen', [exports, frozenHalfway], [['creative'], false]);
+
   reset();
   mountReady('print', 'stale:A4');
   let running;

@@ -184,8 +184,14 @@ async function load() {
     return project;
   };
   const container = document.querySelector('#root');
-  let seen = null, root = null;
-  function Probe() { seen = usePagination(); return null; }
+  let seen = null, root = null, meddle = () => {};
+  function Probe() {
+    seen = usePagination();
+    const version = useStore(s => s.version);
+    // 正文一变，分页先宣布上一轮作废，紧接着就到这里。
+    React.useEffect(() => meddle(), [version]);
+    return null;
+  }
   const mount = async () => { root = createRoot(container); await act(async () => root.render(React.createElement(PaginationProvider, null, React.createElement(Probe)))); };
   const currentKey = () => `${state().version}:${state().project.settings.paper}`;
   /** 等到这一版分页完成；中途只要还没量完，就不能自称已经完成。 */
@@ -248,6 +254,19 @@ async function load() {
   measured = [];
   await act(async () => { state().setText('a3', '又改了一次。'); });
   check('量到一半又改了：最后完成的是最新的一版', [await settle(), pages(seen)], [done, (await fresh()).whole]);
+
+  // 最刁钻的一刻：上一轮刚宣布作废，它早先排好的下一批就抢着执行。不能把旧稿接回来，更不能盖掉新的一轮，否则页数永远停在“排版中”。
+  const realTimeout = globalThis.setTimeout, held = [];
+  const late = () => held.splice(0).forEach(run => run());
+  globalThis.setTimeout = (run, delay, ...rest) => delay === 0 ? (held.push(run), 0) : realTimeout(run, delay, ...rest);
+  await act(async () => state().updateSettings({ fontSize: 15 }));
+  await act(async () => { await sleep(200); });
+  check('第一批量完，下一批已经排好', [held.length, document.querySelectorAll('.sc-measure').length], [1, 1]);
+  meddle = () => { meddle = () => {}; late(); };
+  await act(async () => state().setText('a3', '改在两批之间。'));
+  check('作废的一轮不会被排好的下一批接回来', document.querySelectorAll('.sc-measure').length, 0);
+  globalThis.setTimeout = realTimeout;
+  check('接着量完的是最新的一版', [await settle(), pages(seen)], [done, (await fresh()).whole]);
   await act(async () => root.unmount());
 
   /* ------------------------------ 换视图：按钮先亮，新视图准备好再换上 ------------------------------ */
