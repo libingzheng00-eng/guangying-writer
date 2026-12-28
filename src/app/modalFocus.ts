@@ -86,16 +86,20 @@ export function captureModalReturnFocus() {
   };
 }
 
+/** 收起的场次、收起的下拉里的控件接不住焦点；算进来的话，Tab 会停在它前面，再也走不过去。 */
+function canTakeFocus(node: HTMLElement, dialog: HTMLElement): boolean {
+  if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true });
+  for (let current: HTMLElement | null = node; current && current !== dialog; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
 export function modalTabStops(dialog: HTMLElement): HTMLElement[] {
   return Array.from(dialog.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex], [contenteditable="true"]'))
     .filter(node => node.tabIndex >= 0 && !node.matches(':disabled, [type="hidden"]') && !node.closest('[hidden], [inert]'))
-    .filter(node => {
-      for (let current: HTMLElement | null = node; current && current !== dialog; current = current.parentElement) {
-        const style = window.getComputedStyle(current);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-      }
-      return true;
-    });
+    .filter(node => canTakeFocus(node, dialog));
 }
 
 function revealModalControl(dialog: HTMLElement, target: HTMLElement) {

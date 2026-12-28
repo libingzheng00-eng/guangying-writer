@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { richNotePlain } from '../utils/richNote';
 import { useStore } from '../store/store';
 import { containModal, createModalSession, type ModalSession } from '../app/modalFocus';
@@ -8,7 +8,7 @@ import { searchText } from '../model/search';
 import { ELEMENT_META } from '../model/elements';
 import type { ScriptProject, ScriptElement, SceneMeta } from '../model/types';
 import { captureSceneAnchor, captureTextAnchor, MAX_ANNOTATIONS, MAX_ANNOTATIONS_BYTES, type Annotation, type AnnotationStatus } from '../model/annotations';
-import { compareWritingSnapshots, revisionWorkspaceUsage, REVISION_WORKSPACE_LIMITS } from '../model/revisionWorkspace';
+import { compareWritingSnapshots, revisionWorkspaceUsage, REVISION_WORKSPACE_LIMITS, type SceneDiff } from '../model/revisionWorkspace';
 import { buildDeliveryChecks } from '../model/deliveryChecks';
 import '../styles/revisionWorkspace.css';
 
@@ -23,7 +23,11 @@ type Common = {
   leaveDraft: (action: () => void, scope?: HTMLElement | null) => void;
 };
 const date = (value: number) => new Date(value).toLocaleString('zh-CN', { hour12: false });
-const matches = (query: string, ...values: (string | undefined)[]) => !query.trim() || values.some(value => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+/** 正文很长，传函数进来：没在搜索时不去拼它。 */
+const matches = (query: string, ...values: (string | undefined | (() => string))[]) => {
+  const wanted = query.trim().toLocaleLowerCase();
+  return !wanted || values.some(value => (typeof value === 'function' ? value() : value)?.toLocaleLowerCase().includes(wanted));
+};
 const draftProps = (pending: boolean) => ({ 'data-native-edit-history': '', 'data-project-draft-pending': pending ? 'true' : undefined });
 const paragraphsText = (elements: ScriptElement[]) => elements.map(element => searchText(element.text)).join('\n');
 const statusLabels: Record<AnnotationStatus, string> = { pending: '待处理', resolved: '已处理', declined: '不采用' };
@@ -49,6 +53,36 @@ function insertionTarget(project: ScriptProject, context: ReviewContext) {
   };
 }
 
+const isChanged = (item: SceneDiff) => item.added || item.deleted || item.modified || item.moved;
+
+/** 一场的新旧对照。长剧本有上百场、几千段：没改过的场收着，展开时才画里面；勾选别的场、写版本名时整张不重画。 */
+const SceneDiffCard = React.memo(function SceneDiffCard({ item, selected, onPick }: {
+  item: SceneDiff; selected: ReadonlySet<string>; onPick: (ids: string[], checked: boolean) => void;
+}) {
+  const changed = isChanged(item);
+  const [opened, setOpened] = useState(changed);
+  return <details className="revision-workspace__card" open={changed || undefined} onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    {/* 点开的同时就把里面画好，不先露出一张空卡。 */}
+    <summary tabIndex={0} onClick={() => setOpened(true)}>{item.label}<span className="revision-workspace__tags">
+      {item.added && <span className="revision-workspace__tag">新增</span>}{item.deleted && <span className="revision-workspace__tag">删除</span>}
+      {item.modified && <span className="revision-workspace__tag">修改</span>}{item.moved && <span className="revision-workspace__tag">可能移动</span>}
+      {!changed && <span className="revision-workspace__tag">未改</span>}
+    </span></summary>
+    {(changed || opened) && <>
+      {item.before ? <><SceneInformation scenes={item.before.sceneMeta} label="旧版场景信息" /><div className="revision-workspace__row"><p className="revision-workspace__muted">旧版段落（勾选取回）</p>
+        <button className="btn" onClick={() => onPick(item.before!.elements.map(element => element.id), true)}>{item.headingId ? '勾选此场旧段' : '勾选场前旧段'}</button>
+      </div>
+        {item.before.elements.map(element => <label className="revision-workspace__paragraph" key={element.id}>
+          <input type="checkbox" aria-label={`取回旧段：${searchText(element.text).slice(0, 30) || '空段'}`} checked={selected.has(element.id)} onChange={event => onPick([element.id], event.target.checked)} />
+          <span><small className="revision-workspace__muted">{ELEMENT_META[element.type].label}　</small>{searchText(element.text) || '（空段）'}</span>
+        </label>)}
+      </> : <p className="revision-workspace__muted">旧版无此场次。</p>}
+      {item.after && <><SceneInformation scenes={item.after.sceneMeta} label="当前场景信息" /><p className="revision-workspace__muted">当前正文</p><pre className="revision-workspace__text">{paragraphsText(item.after.elements)}</pre></>}
+    </>}
+  </details>;
+}, (before, after) => before.item === after.item && before.onPick === after.onPick &&
+  (before.selected === after.selected || !after.item.before?.elements.some(element => before.selected.has(element.id) !== after.selected.has(element.id))));
+
 function VersionsPanel({ project, context, run, confirm, leaveDraft }: Common) {
   const versions = project.revisionWorkspace?.versions || [];
   const [name, setName] = useState('');
@@ -56,14 +90,19 @@ function VersionsPanel({ project, context, run, confirm, leaveDraft }: Common) {
   const [chosen, setChosen] = useState(versions[0]?.id || '');
   const [rename, setRename] = useState<string | null>(null);
   const renameRoot = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const pick = useCallback((ids: string[], checked: boolean) => setSelected(previous => {
+    const next = new Set(previous);
+    for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+    return next;
+  }), []);
   const version = versions.find(item => item.id === chosen);
   const diffs = useMemo(() => version ? compareWritingSnapshots(version.content, project) : [], [version, project.elements, project.sceneMeta]);
-  const changed = diffs.filter(item => item.added || item.deleted || item.modified || item.moved);
+  const changed = diffs.filter(isChanged);
   const target = insertionTarget(project, context);
   const choose = (id: string) => {
     if (id === chosen) return;
-    const change = () => { setChosen(id); setRename(null); setSelected([]); };
+    const change = () => { setChosen(id); setRename(null); setSelected(new Set()); };
     if (rename !== null && rename !== version?.name) leaveDraft(change, renameRoot.current);
     else change();
   };
@@ -81,7 +120,7 @@ function VersionsPanel({ project, context, run, confirm, leaveDraft }: Common) {
     <div className="revision-workspace__split">
       <div className="revision-workspace__list">
         <input aria-label="搜索版本" data-native-edit-history value={query} placeholder="搜索名称或旧正文" onChange={event => setQuery(event.target.value)} />
-        {versions.filter(item => matches(query, item.name, item.description, paragraphsText(item.content.elements))).map(item => <button key={item.id} className="revision-workspace__entry" aria-pressed={chosen === item.id} onClick={() => choose(item.id)}>
+        {versions.filter(item => matches(query, item.name, item.description, () => paragraphsText(item.content.elements))).map(item => <button key={item.id} className="revision-workspace__entry" aria-pressed={chosen === item.id} onClick={() => choose(item.id)}>
           <strong>{item.name}</strong><small>{date(item.createdAt)} · {item.content.elements.length} 段</small>
         </button>)}
         {!versions.length && <p className="revision-workspace__empty">还没有命名版本。改稿前可先保存一份。</p>}
@@ -99,26 +138,11 @@ function VersionsPanel({ project, context, run, confirm, leaveDraft }: Common) {
           </div>}
           <p className="revision-workspace__muted">新增 {diffs.filter(item => item.added).length} · 删除 {diffs.filter(item => item.deleted).length} · 修改 {diffs.filter(item => item.modified).length} · 可能移动 {diffs.filter(item => item.moved).length}</p>
           {!changed.length && <p className="revision-workspace__empty">正文与场景信息没有差异。</p>}
-          {diffs.map(item => <details className="revision-workspace__card" key={item.id} open={changed.includes(item) || undefined}>
-            <summary tabIndex={0}>{item.label}<span className="revision-workspace__tags">
-              {item.added && <span className="revision-workspace__tag">新增</span>}{item.deleted && <span className="revision-workspace__tag">删除</span>}
-              {item.modified && <span className="revision-workspace__tag">修改</span>}{item.moved && <span className="revision-workspace__tag">可能移动</span>}
-              {!changed.includes(item) && <span className="revision-workspace__tag">未改</span>}
-            </span></summary>
-            {item.before ? <><SceneInformation scenes={item.before.sceneMeta} label="旧版场景信息" /><div className="revision-workspace__row"><p className="revision-workspace__muted">旧版段落（勾选取回）</p>
-              <button className="btn" onClick={() => setSelected(ids => Array.from(new Set([...ids, ...item.before!.elements.map(element => element.id)])))}>{item.headingId ? '勾选此场旧段' : '勾选场前旧段'}</button>
-            </div>
-              {item.before.elements.map(element => <label className="revision-workspace__paragraph" key={element.id}>
-                <input type="checkbox" aria-label={`取回旧段：${searchText(element.text).slice(0, 30) || '空段'}`} checked={selected.includes(element.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, element.id] : ids.filter(id => id !== element.id))} />
-                <span><small className="revision-workspace__muted">{ELEMENT_META[element.type].label}　</small>{searchText(element.text) || '（空段）'}</span>
-              </label>)}
-            </> : <p className="revision-workspace__muted">旧版无此场次。</p>}
-            {item.after && <><SceneInformation scenes={item.after.sceneMeta} label="当前场景信息" /><p className="revision-workspace__muted">当前正文</p><pre className="revision-workspace__text">{paragraphsText(item.after.elements)}</pre></>}
-          </details>)}
+          {diffs.map(item => <SceneDiffCard key={item.id} item={item} selected={selected} onPick={pick} />)}
           <p className="revision-workspace__muted">{target.label}。取回会插入新副本，保留当前正文。</p>
-          <button className="btn btn--primary" disabled={!selected.length || !target.allowed} onClick={() => {
-            if (run(() => useStore.getState().restoreWorkspaceContent({ kind: 'version', id: version.id, elementIds: selected }, context.activeId, context.documentEpoch))) setSelected([]);
-          }}>取回所选 {selected.length} 段</button>
+          <button className="btn btn--primary" disabled={!selected.size || !target.allowed} onClick={() => {
+            if (run(() => useStore.getState().restoreWorkspaceContent({ kind: 'version', id: version.id, elementIds: [...selected] }, context.activeId, context.documentEpoch))) setSelected(new Set());
+          }}>取回所选 {selected.size} 段</button>
         </> : <p className="revision-workspace__empty">选择版本，查看场次差异并取回旧段落。</p>}
       </div>
     </div>
@@ -257,7 +281,7 @@ function StashPanel({ project, context, run, confirm }: Common) {
     </div>
     <div className="revision-workspace__split">
       <div className="revision-workspace__list"><input aria-label="搜索暂存" data-native-edit-history value={query} placeholder="搜索名称、备注或原文" onChange={event => setQuery(event.target.value)} />
-        {entries.filter(item => matches(query, item.name, item.description, item.source.sceneLabel, paragraphsText(item.content.elements))).map(item => <button key={item.id} className="revision-workspace__entry" aria-pressed={chosen === item.id} onClick={() => setChosen(item.id)}><strong>{item.name}</strong><small>{date(item.createdAt)} · {item.content.elements.length} 段</small></button>)}
+        {entries.filter(item => matches(query, item.name, item.description, item.source.sceneLabel, () => paragraphsText(item.content.elements))).map(item => <button key={item.id} className="revision-workspace__entry" aria-pressed={chosen === item.id} onClick={() => setChosen(item.id)}><strong>{item.name}</strong><small>{date(item.createdAt)} · {item.content.elements.length} 段</small></button>)}
         {!entries.length && <p className="revision-workspace__empty">暂存为空。</p>}
       </div>
       <div className="revision-workspace__detail">{selected ? <>
@@ -309,7 +333,7 @@ export function RevisionWorkspaceDialog({ context, onClose, session }: { context
   const modal = useRef<ModalSession | null>(session || null);
   const historyRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
   const generation = useRef(0);
-  const usage = revisionWorkspaceUsage(project.revisionWorkspace);
+  const usage = useMemo(() => revisionWorkspaceUsage(project.revisionWorkspace), [project.revisionWorkspace]);
   const annotationBytes = useMemo(() => new TextEncoder().encode(JSON.stringify(project.annotations || [])).byteLength, [project.annotations]);
   const valid = epoch === context.documentEpoch;
   useLayoutEffect(() => {

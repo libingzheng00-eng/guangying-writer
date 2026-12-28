@@ -53,6 +53,8 @@ export const TOAST_LEAVE_MS = 180;
 export const toastDuration = (text: string) => Math.min(9000, Math.max(3200, text.length * 160));
 
 const LEAVE_MS = 130;
+/** 内容特别多的工作台只让背后的暗色淡出，不为一个动画再造上千个节点。 */
+const COPY_LIMIT = 1500;
 /** 程序靠这些标记认弹窗、找控件；影子上一个都不能留。 */
 const LIVE_MARKS = ['id', 'name', 'role', 'aria-modal', 'aria-live', 'data-modal-autofocus', 'data-project-draft-pending'];
 
@@ -64,13 +66,14 @@ export function leaveCopyOf(node: HTMLElement): () => void {
   const parent = node.parentElement;
   return () => {
     if (!motionAllowed()) return;
-    const scrolled = node.isConnected ? Array.from(node.querySelectorAll('*'), (item) => item.scrollTop) : [];
+    const originals = Array.from(node.querySelectorAll('*'));
+    const whole = originals.length <= COPY_LIMIT;
+    // 滚动位置只在拿掉之前读得到。收起来的内容读一次就要排一次版，几千个加起来会停半秒，所以只在要抄内容时读。
+    const scrolled = whole && node.isConnected ? originals.map((item) => item.scrollTop) : [];
     // 等这一次更新做完再看：真的拿掉了才留影子。
     queueMicrotask(() => {
       if (node.isConnected || !parent?.isConnected) return;
-      const originals = Array.from(node.querySelectorAll('*'));
-      // 内容特别多的工作台只让背后的暗色淡出，不为一个动画再造上千个节点。
-      const copy = node.cloneNode(originals.length <= 1500) as HTMLElement;
+      const copy = node.cloneNode(whole) as HTMLElement;
       const copies = Array.from(copy.querySelectorAll('*'));
       for (const item of [copy, ...copies]) for (const mark of LIVE_MARKS) item.removeAttribute(mark);
       copies.forEach((item, index) => {
