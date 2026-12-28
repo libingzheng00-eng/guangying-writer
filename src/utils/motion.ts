@@ -76,18 +76,16 @@ export function leaveCopyOf(node: HTMLElement): () => void {
       const copy = node.cloneNode(whole) as HTMLElement;
       const copies = Array.from(copy.querySelectorAll('*'));
       for (const item of [copy, ...copies]) for (const mark of LIVE_MARKS) item.removeAttribute(mark);
-      copies.forEach((item, index) => {
-        // cloneNode 不带走正在填写的内容，抄过去才和刚才看到的一样。
-        const original = originals[index] as HTMLInputElement;
-        if (item.matches('input, textarea, select')) (item as HTMLInputElement).value = original.value;
-        if (item.matches('input')) (item as HTMLInputElement).checked = original.checked;
-      });
       copy.classList.add('leaving-copy');
       copy.setAttribute('inert', '');
       copy.setAttribute('aria-hidden', 'true');
       copy.dataset.exportExclude = '';
       parent.append(copy);
-      copies.forEach((item, index) => { if (scrolled[index]) item.scrollTop = scrolled[index]; });
+      copies.forEach((item, index) => {
+        if (scrolled[index]) item.scrollTop = scrolled[index];
+        // cloneNode 会带走输入框里正在填的字，唯独下拉框会退回第一项。
+        if (item.matches('select')) (item as HTMLSelectElement).value = (originals[index] as HTMLSelectElement).value;
+      });
       const animation = copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, easing: 'ease-out', fill: 'forwards' });
       animation.onfinish = animation.oncancel = () => copy.remove();
     });
