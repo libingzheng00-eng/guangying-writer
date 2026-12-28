@@ -375,12 +375,15 @@ export function PaginationProvider({ children, view: shownView }: { children: Re
       if (node) heights.current.set(item.key, { elements: item.elements, decoration: request.decorationOf(item), height: node.offsetHeight });
     }
     const next = from + MEASURE_BATCH;
+    // 只推进自己这一轮：量到一半又改了稿，排好的下一批不能把已经作废的旧稿接回来，更不能盖掉新的一轮。
+    const advance = (to: { request: MeasureRequest; from: number } | null) =>
+      setBatch((current) => current?.request === request ? to : current);
     if (next >= request.pending.length) {
-      setBatch(null);
+      advance(null);
       finish(request);
       return;
     }
-    const timer = setTimeout(() => setBatch({ request, from: next }), 0);
+    const timer = setTimeout(() => advance({ request, from: next }), 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batch]);
