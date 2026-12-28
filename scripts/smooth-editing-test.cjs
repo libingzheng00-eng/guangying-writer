@@ -27,6 +27,7 @@ async function load() {
     export { useStore } from './src/store/store';
     export { createProject } from './src/model/project';
     export { PaginationProvider, usePagination } from './src/hooks/PaginationProvider';
+    export { PreviewView } from './src/components/PreviewView';
     export { useShownView } from './src/hooks/useShownView';
     export { draftCopy, draftCopyLazily, keepUnchanged } from './src/store/structural';
   `, resolveDir: repo, sourcefile: 'smooth-editing.entry.ts', loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent' });
@@ -38,7 +39,7 @@ async function load() {
 }
 
 (async () => {
-  const { useStore, createProject, PaginationProvider, usePagination, useShownView, draftCopy, draftCopyLazily, keepUnchanged } = await load();
+  const { useStore, createProject, PaginationProvider, usePagination, PreviewView, useShownView, draftCopy, draftCopyLazily, keepUnchanged } = await load();
   const state = () => useStore.getState();
 
   /* ------------------------------ 一次按键只换一两段 ------------------------------ */
@@ -203,7 +204,7 @@ async function load() {
     }
     return { ready: seen.readyKey === currentKey(), early, left: document.querySelectorAll('.sc-measure').length };
   };
-  const pages = result => ({ breaks: result.breaks, pageOf: result.pageOf, pages: result.pages.map(page => [page.label, page.revColor, page.items.map(item => [item.elements.map(el => el.id).join(), item.skipLines, item.lines, item.spaceBefore, item.contd, item.more])]) });
+  const pages = result => ({ breaks: result.breaks, pageOf: result.pageOf, pages: result.pages.map(page => [page.label, page.revColor, page.items.map(item => [item.elements.map(el => el.id).join(), item.skipLines, item.lines, item.columns, item.spaceBefore, item.contd, item.more])]) });
   const fresh = async () => { const kept = seen; await act(async () => root.unmount()); await mount(); await settle(); const whole = pages(seen); return { whole, kept }; };
 
   await act(async () => { state().loadProject(book()); });
@@ -268,6 +269,43 @@ async function load() {
   globalThis.setTimeout = realTimeout;
   check('接着量完的是最新的一版', [await settle(), pages(seen)], [done, (await fresh()).whole]);
   await act(async () => root.unmount());
+
+  /* ------------------------------ 双列：两栏里每一段的位置也量出来，长的一组接着排到下一页 ------------------------------ */
+
+  const rectOf = dom.window.HTMLElement.prototype.getBoundingClientRect;
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
+    const column = this.closest('.sc-measure .sc-dual-col');
+    if (!column || this === column) return rectOf.call(this);
+    let top = 0;
+    for (const node of column.children) {
+      top += parseFloat(node.style.marginTop) * 16;
+      if (node === this) break;
+      top += heightOf(node);
+    }
+    return { top, height: heightOf(this) };
+  };
+  const speech = (id, lines, side) => [{ id: `${id}c`, type: 'character', text: '甲', dual: side, dualGroup: 'g' }, { id: `${id}d`, type: 'dialogue', text: '合'.repeat(12 * lines), dual: side, dualGroup: 'g' }];
+  await act(async () => {
+    const project = createProject('合成分屏');
+    project.titlePage.show = false;
+    Object.assign(project.settings, { fontSize: 12, lineHeight: LINE / 16 });
+    project.elements = [{ id: 'x', type: 'action', text: '合'.repeat(12 * 30) }, ...speech('l1', 5, 'left'), ...speech('l2', 9, 'left'), ...speech('l3', 9, 'left'), ...speech('r1', 8, 'right'), ...speech('r2', 14, 'right')];
+    state().loadProject(project);
+    state().setView('preview');
+  });
+  root = createRoot(container);
+  await act(async () => root.render(React.createElement(PaginationProvider, null, React.createElement(Probe), React.createElement(PreviewView, { onExportPdf() {} }))));
+  await settle();
+  const pieces = () => seen.pages.flatMap(page => page.items.filter(item => item.kind === 'dual').map(item => [page.index, item.skipLines, item.lines, item.columns?.map(({ from, to }) => [from, to])]));
+  const rows = pieces();
+  check('双列按量到的位置接着排，不整组挪走', [rows.length, rows[0][0], rows[1][0]], [2, 0, 1]);
+  check('两栏都断在两段之间', rows[0][3].map(([, to]) => to), [8, 10]);
+  check('每一段记在它自己露出来的那一页', ['l1d', 'l2c', 'r1d', 'r2c'].map(id => seen.pageOf[id]), [0, 1, 0, 1]);
+  await act(async () => { await sleep(60); });
+  const clips = [...document.querySelectorAll('.preview .sc-dual-col')].map(node => node.style.clipPath);
+  check('预览和打印里，两栏各自只露出这一页该有的几行', clips, rows.flatMap(([, , , columns]) => columns.map(([from, to]) => `inset(${from * LINE}px -100vw calc(100% - ${to * LINE}px))`)));
+  await act(async () => root.unmount());
+  dom.window.HTMLElement.prototype.getBoundingClientRect = rectOf;
 
   /* ------------------------------ 换视图：按钮先亮，新视图准备好再换上 ------------------------------ */
 

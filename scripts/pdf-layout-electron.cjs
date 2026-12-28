@@ -121,12 +121,22 @@ app.whenReady().then(async () => {
       {id:'right-character',type:'character',text:'右侧角色',dual:'right',dualGroup:'qa-dual'},
       {id:'right-dialogue',type:'dialogue',text:rightMarkers.join('<br>'),dual:'right',dualGroup:'qa-dual'},
     ];
+    // 分屏：两栏长短不一，翻页时断在不同的行；裁掉的几行不能丢，也不能印两次。
+    const splitMarkers=[];
+    for(let row=1;row<=16;row++) for(const dual of ['left','right']) for(let n=1;n<=1+(row+(dual==='left'?1:0))%3;n++) {
+      const own=Array.from({length:2+(row*5+n*3+(dual==='left'?0:4))%7},(_,i)=>`SPLIT_${row}_${dual}_${n}_${i+1}`);
+      splitMarkers.push(...own);
+      const common={dual,dualGroup:`qa-split-${row}`}, id=`split-${row}-${dual}-${n}`;
+      if((row+n)%4) project.elements.push({id:`${id}-c`,type:'character',text:'测试角色',...common},{id,type:'dialogue',text:own.join('<br>'),...common});
+      else project.elements.push({id,type:'action',text:own.join('<br>'),...common});
+    }
     await loadProject();
     win.webContents.send('menu:action','file:exportPrintPdf');
     for(let i=0;i<400 && outputs.length<4 && !errors.length;i++) await pause(50);
     assert.equal(outputs.length,4,errors.join('\n') || '双列A4导出失败');
-    fs.writeFileSync(path.join(out,'expected-dual-lines.json'),JSON.stringify([...leftMarkers,...rightMarkers]));
-    console.log('PASS 长双列实际PDF已生成，需提取逐行标记核对170行完整性');
+    fs.writeFileSync(path.join(out,'expected-dual-lines.json'),JSON.stringify([...leftMarkers,...rightMarkers,...splitMarkers]));
+    assert.ok(/clip-path:inset\(/.test(lastOptions.html),'分屏合成稿必须真的跨页');
+    console.log(`PASS 长双列和分屏实际PDF已生成，需提取逐行标记核对${leftMarkers.length+rightMarkers.length+splitMarkers.length}行完整性，每行恰好一次`);
     // 真实大图负载回归：旧 data: 整页地址在多 MB 时会 ERR_INVALID_URL。
     // 使用纯随机合成像素，不读取用户图片或剧本；新路径必须能打印并保留图片。
     const largeImage = nativeImage.createFromBitmap(randomBytes(1024 * 1024 * 4), { width: 1024, height: 1024 }).toDataURL();
