@@ -11,6 +11,21 @@ import {
 } from '../model/progress';
 import typewriterPointer from '../assets/typewriter-pointer.png';
 import { safeDisplayColor } from '../utils/displayValues';
+import type { ScriptElement } from '../model/types';
+
+/**
+ * 光标所在的页（从 1 开始）。刚起的一段要等停笔后才排版，备忘和省略的段落不排版：
+ * 都沿用它前面最近一段的页。否则每按一次回车，页码会闪成 0，打字机指针也会飞回开头再飞回来。
+ */
+function caretPageOf(elements: readonly ScriptElement[], pageOf: Record<string, number>, activeId: string | null): number {
+  if (!activeId) return 0;
+  if (pageOf[activeId] !== undefined) return pageOf[activeId] + 1;
+  for (let index = elements.findIndex((el) => el.id === activeId); index >= 0; index--) {
+    const page = pageOf[elements[index].id];
+    if (page !== undefined) return page + 1;
+  }
+  return 0;
+}
 
 export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
   const project = useStore((s) => s.project);
@@ -20,12 +35,14 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
   const { pageOf } = usePagination();
 
   const target = Math.max(0, project.targetPages || 0);
-  const caretPage = activeId && pageOf[activeId] !== undefined ? pageOf[activeId] + 1 : 0;
+  const caretPage = useMemo(() => caretPageOf(project.elements, pageOf, activeId), [project.elements, pageOf, activeId]);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const viewedPage = useViewedPage(rootRef, pageOf, activeId);
   // 当前页：光标所在段落还在画面里就用光标页，否则用画面中间正在看的那一页。
   const current = viewedPage || caretPage;
   const [editingTarget, setEditingTarget] = useState(false);
+  // 页码按全稿页数的位数留宽：滚过第 9 页、第 99 页时，右边的标尺和场景条不会整条挪一下。
+  const pageDigits = String(Math.max(pageCount, current)).length;
 
   // v3.3-scene-strips：按预计排版行数计算各场篇幅，占比条不写入项目数据。
   // 占比条跟随（延后的）正文：打字时先沿用上一版，空闲时再重算，不占用输入的那一帧。
@@ -37,9 +54,11 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
     bandProject.settings.autoNumberScenes,
   ]);
 
+  // 光标和正文一起延后：新起的段落还不在上一版正文里，单独用最新的光标会让当前场的标记闪掉一下。
+  const bandActiveId = useDeferredValue(activeId);
   const activeElementIndex = useMemo(
-    () => (activeId ? bandProject.elements.findIndex((e) => e.id === activeId) : -1),
-    [activeId, bandProject.elements],
+    () => (bandActiveId ? bandProject.elements.findIndex((e) => e.id === bandActiveId) : -1),
+    [bandActiveId, bandProject.elements],
   );
   const activeSceneIndex = sceneBands.findIndex(
     (s) => activeElementIndex >= s.start && activeElementIndex < s.end,
@@ -162,11 +181,13 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
         title="点击修改目标页数（0 = 关闭目标）" onClick={() => setEditingTarget(true)}
         onKeyDown={(event) => { if (!editingTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setEditingTarget(true); } }}>
         <div className="write-progress__value">
-          <strong>{current || 0}</strong>
+          <strong style={{ minWidth: `${pageDigits}ch` }}>{current || 0}</strong>
           <span className="write-progress__divider">/</span>
-          {editingTarget
-            ? <TargetInput value={target} onDone={(next) => { setEditingTarget(false); if (next !== null) useStore.getState().setTargetPages(next); }} />
-            : <span className="write-progress__target">{target > 0 ? target : '—'}</span>}
+          {/* 输入框盖在原来的数字上，不占位：点开、收起时标尺都不动。 */}
+          <span className="write-progress__target">
+            {target > 0 ? target : '—'}
+            {editingTarget ? <TargetInput value={target} onDone={(next) => { setEditingTarget(false); if (next !== null) useStore.getState().setTargetPages(next); }} /> : null}
+          </span>
         </div>
       </div>
 
@@ -315,8 +336,10 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
         const mid = (lo + hi) >> 1;
         if (nodes[mid].getBoundingClientRect().bottom >= middle) { hit = mid; hi = mid - 1; } else lo = mid + 1;
       }
-      const id = hit >= 0 ? nodes[hit].dataset.id : nodes[nodes.length - 1]?.dataset.id;
-      setPage(id && pages[id] !== undefined ? pages[id] + 1 : 0);
+      // 备忘、省略和刚写的段落没有页码：往前找最近一段有页码的，滚过它们时页码和指针不会跳回光标那一页。
+      let at = hit >= 0 ? hit : nodes.length - 1;
+      while (at >= 0 && pages[nodes[at].dataset.id!] === undefined) at--;
+      setPage(at >= 0 ? pages[nodes[at].dataset.id!] + 1 : 0);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     remeasure.current = schedule;

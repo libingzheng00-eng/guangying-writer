@@ -83,8 +83,9 @@ const OUTLINE_ITEMS: GlideGroup = { selector: '[data-outline-scene]', keyOf: (no
 
 function NavigatorPanel() {
   // 场景导航只读：打字时先沿用上一版列表，空闲时再更新，不占用输入的那一帧。
+  // 光标跟着正文一起延后：否则按回车的那一帧，新段还不在上一版正文里，当前场的标记会闪掉一下。
   const project = useDeferredValue(useStore((s) => s.project));
-  const activeId = useStore((s) => s.activeId);
+  const activeId = useDeferredValue(useStore((s) => s.activeId));
   const scenes = useSceneList(project);
   const { pageOf } = usePagination();
   const [filter, setFilter] = React.useState('');

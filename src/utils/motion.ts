@@ -13,6 +13,28 @@ export function fadeIn(node: Element | null | undefined) {
   if (node && motionAllowed()) node.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
 }
 
+const resizing = new WeakMap<HTMLElement, Animation[]>();
+
+/** 弹窗里换页签：标题和页签停在原处，下沿滑到新的高度，新内容淡进来。 */
+export function switchTab(modal: HTMLElement | null, change: () => void) {
+  const body = modal?.querySelector('.modal__body');
+  if (!modal || !body || !motionAllowed()) { change(); return; }
+  const from = modal.offsetHeight;
+  flushSync(change);
+  // 连着换几个页签时，上一段伸缩还在半路：先停掉它才量得到新内容真正的高度，再从眼前的位置接着滑。
+  resizing.get(modal)?.forEach((motion) => motion.cancel());
+  const to = modal.offsetHeight;
+  if (from !== to) {
+    const timing = { duration: 200, easing: MOTION_EASE };
+    resizing.set(modal, [
+      modal.animate([{ height: `${from}px` }, { height: `${to}px` }], timing),
+      // 伸缩途中内容暂时比弹窗高，不能闪出一条滚动条。
+      body.animate([{ overflowY: 'hidden' }, { overflowY: 'hidden' }], timing),
+    ]);
+  }
+  body.querySelectorAll('.tabs ~ *, [role="tabpanel"]').forEach(fadeIn);
+}
+
 /**
  * 滚到指定位置。近处平滑滚过去；隔得远时先落到旁边再滑进来，
  * 不让几十页内容在眼前一闪而过，也不用等它滚完。

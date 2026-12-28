@@ -93,9 +93,12 @@
   .app-shell[data-theme] .editor > .write-progress .write-progress__label { cursor: pointer; border-radius: 6px; }
   .app-shell[data-theme] .editor > .write-progress .write-progress__label:hover { background: var(--control-hover); }
   .app-shell[data-theme] .editor > .write-progress .write-progress__label:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .app-shell[data-theme] .editor > .write-progress .write-progress__value strong { text-align: right; }
+  .app-shell[data-theme] .editor > .write-progress .write-progress__target { position: relative; }
   .app-shell[data-theme] .editor > .write-progress .write-progress__target-input {
-    width: 3.2em; min-width: 0; height: 1.4em; padding: 0 2px; border: 1px solid var(--accent); border-radius: 4px;
-    background: var(--control-bg); color: var(--text); font: inherit; font-size: 18px; text-align: center; box-shadow: none; outline: none;
+    position: absolute; z-index: 3; top: 50%; left: 0; transform: translateY(-50%);
+    width: calc(4ch + 6px); min-width: 0; height: 24px; padding: 0; border: 1px solid var(--accent); border-radius: 4px;
+    background: var(--control-bg); color: var(--text); font: inherit; text-align: center; box-shadow: none; outline: none;
     -moz-appearance: textfield;
   }
   .app-shell[data-theme] .editor > .write-progress .write-progress__target-input::-webkit-inner-spin-button,

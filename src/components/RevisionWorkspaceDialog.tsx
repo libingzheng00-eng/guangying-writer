@@ -10,6 +10,7 @@ import type { ScriptProject, ScriptElement, SceneMeta } from '../model/types';
 import { captureSceneAnchor, captureTextAnchor, MAX_ANNOTATIONS, MAX_ANNOTATIONS_BYTES, type Annotation, type AnnotationStatus } from '../model/annotations';
 import { compareWritingSnapshots, revisionWorkspaceUsage, REVISION_WORKSPACE_LIMITS, type SceneDiff } from '../model/revisionWorkspace';
 import { buildDeliveryChecks } from '../model/deliveryChecks';
+import { switchTab } from '../utils/motion';
 import '../styles/revisionWorkspace.css';
 
 type Tab = 'versions' | 'annotations' | 'stash' | 'checks';
@@ -373,7 +374,7 @@ export function RevisionWorkspaceDialog({ context, onClose, session }: { context
   };
   historyRef.current = history;
   const activateTab = (id: Tab, focus = false) => leaveDraft(() => {
-    setTab(id); setConfirmation(null); setAnnotationId(undefined);
+    switchTab(node.current, () => { setTab(id); setConfirmation(null); setAnnotationId(undefined); });
     if (focus) requestAnimationFrame(() => document.getElementById(`${tabsId}-${id}`)?.focus());
   });
   const locate: Common['locate'] = (id, caret) => {
@@ -397,7 +398,7 @@ export function RevisionWorkspaceDialog({ context, onClose, session }: { context
       else if (['s', 'o', 'n', 'p', 'f', 'd', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(key)) event.preventDefault();
     }
   }}>
-    <div ref={node} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="modal modal--wide revision-workspace" data-export-exclude onMouseDown={event => event.stopPropagation()}>
+    <div ref={node} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="modal modal--wide modal--tabbed revision-workspace" data-export-exclude onMouseDown={event => event.stopPropagation()}>
       <header className="modal__head"><h3 id={titleId}>改稿工作台</h3><button className="icon-btn" aria-label="关闭改稿工作台" onClick={close}>×</button></header>
       <div className="modal__body">
         <div className="revision-workspace__tabs" role="tablist" aria-label="改稿工作台功能">{tabs.map((item, index) => <button key={item.id} id={`${tabsId}-${item.id}`} role="tab" tabIndex={tab === item.id ? 0 : -1} aria-selected={tab === item.id} aria-controls={`${tabsId}-panel`} data-modal-autofocus={tab === item.id ? '' : undefined} onClick={() => { if (item.id !== tab || annotationId) activateTab(item.id); }} onKeyDown={event => {

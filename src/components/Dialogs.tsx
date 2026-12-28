@@ -8,7 +8,7 @@ import { isHexColor } from '../utils/color';
 import { containModal, createModalSession, type ModalSession } from '../app/modalFocus';
 import { ownsNativeHistory } from '../utils/editHistory';
 import { validateProjectSettings } from '../model/projectSettingsValidation';
-import { dissolve } from '../utils/motion';
+import { dissolve, switchTab } from '../utils/motion';
 
 /** Invalid numeric edits stay in this control, never in a project snapshot.
  * Valid edits keep the existing immediate store/history behavior. */
@@ -102,7 +102,7 @@ function Modal({ title, onClose, children, wide, session }: DialogProps & { titl
         }
       }
     }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className={`modal ${wide ? 'modal--wide' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className={`modal ${wide ? 'modal--wide modal--tabbed' : ''}`} onMouseDown={(e) => e.stopPropagation()}>
         <header className="modal__head">
           <h3 id={titleId}>{title}</h3>
           <button className="icon-btn" aria-label={`关闭${title}`} onClick={onClose}>
@@ -203,7 +203,8 @@ export function SettingsDialog({ onClose, session }: DialogProps) {
             ['general', '常规'],
           ] as const
         ).map(([k, label]) => (
-          <button key={k} data-modal-autofocus={tab === k ? '' : undefined} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>
+          <button key={k} data-modal-autofocus={tab === k ? '' : undefined} className={tab === k ? 'is-active' : ''}
+            onClick={(event) => switchTab(event.currentTarget.closest<HTMLElement>('.modal'), () => setTab(k))}>
             {label}
           </button>
         ))}

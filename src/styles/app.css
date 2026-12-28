@@ -1325,8 +1325,11 @@ textarea {
   background: var(--border);
 }
 .statusbar__type {
+  /* 按最长的“场次标题”留位，没有光标时也留着：换到别的类型、撤销之后，旁边的恢复点文字不左右跳。 */
+  min-width: 4em;
   color: var(--accent);
   font-weight: 600;
+  text-align: right;
 }
 .badge {
   background: var(--accent-soft);
@@ -1637,6 +1640,15 @@ textarea {
 }
 .modal--wide {
   width: 760px;
+}
+/* 有页签的弹窗上沿固定：换页签时标题和页签停在原处，只有下沿伸缩，点过的页签不会从指针下面跑开。
+   滚动条的位置也一直留着，内容不会因为它出现而左右挪。 */
+.modal--tabbed {
+  align-self: flex-start;
+  margin-top: 8vh;
+}
+.modal--tabbed .modal__body {
+  scrollbar-gutter: stable;
 }
 .modal__head {
   display: flex;

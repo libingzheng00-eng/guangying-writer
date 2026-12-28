@@ -67,7 +67,8 @@
   .app-shell .cards__delete-confirm { animation: pop-in .16s var(--motion-ease); }
   .app-shell .cards__grid { animation: view-in .18s ease-out; }
   .app-shell .cards__collapse > span { transition: transform .18s var(--motion-ease); }
-  .app-shell .cards__act-count [data-pending] { opacity: .5; }
+  /* 页数要等停手后重算，通常一眨眼就好：等久了才调暗，平时改一张卡、撤销一步不会跟着一明一暗。 */
+  .app-shell .cards__act-count [data-pending] { opacity: .5; transition-delay: .3s; }
   .app-shell .cards__act-count span { transition: opacity .2s ease; }
 
   /* 统计里的长度条从零长出来，先看见比例，再看数字。 */
