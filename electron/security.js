@@ -83,6 +83,11 @@ function savePayload(payload, saveAs = false) {
   }
   return payload;
 }
+function recoveryPayload(payload) {
+  record(payload); content(payload.content);
+  if (payload.keepPrevious !== undefined && typeof payload.keepPrevious !== 'boolean') rejectRequest();
+  return payload;
+}
 function pdfPayload(opts) {
   record(opts); text(opts.name, 4096, true);
   if (opts.mode !== 'creative' && opts.mode !== 'print') rejectRequest();
@@ -100,4 +105,4 @@ function pdfPayload(opts) {
   return opts;
 }
 
-module.exports = { MAX_CONTENT_BYTES, rejectRequest, entryURL, requireTrustedSender, senderGuard, secureWindow, savePayload, pdfPayload };
+module.exports = { MAX_CONTENT_BYTES, rejectRequest, entryURL, requireTrustedSender, senderGuard, secureWindow, savePayload, recoveryPayload, pdfPayload };

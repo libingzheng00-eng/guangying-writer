@@ -11,14 +11,20 @@
  * recreate the test window in its SAME partition and SAME generated HTML URL,
  * remove the seed from that generated HTML, and let the real app recover itself.
  * No beforeunload handler is removed and no will-prevent-unload event is ignored.
+ * The disk recovery copy runs the production writer, in a directory of its own
+ * per fixture, so one fixture can never recover another fixture's script.
  */
-const { BrowserWindow } = require('electron');
+const { BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
+const { createRecoveryFile } = require('../electron/recoveryFile');
 const owned = new WeakMap();
+const recoveries = new WeakMap(); // webContents → 这个夹具自己的恢复点文件
+ipcMain.handle('recovery:read', event => recoveries.get(event.sender).read());
+ipcMain.handle('recovery:write', (event, payload) => recoveries.get(event.sender).write(payload));
 const attr = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const scriptString = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -62,7 +68,10 @@ async function createFixtureWindow({
       html = html.replace(/<script\b/i, tag + '<script');
     }
     fs.writeFileSync(entry, html, { encoding: 'utf8', flag: 'wx' });
-    info = { out: output, renderer, entry, unseededHTML, partition: `guangying-fixture-${token}` };
+    const recoveryDirectory = path.join(output, `fixture-${token}-recovery`);
+    fs.mkdirSync(recoveryDirectory);
+    info = { out: output, renderer, entry, unseededHTML, partition: `guangying-fixture-${token}`,
+      recovery: createRecoveryFile({ fileSystem: fs, pathApi: path, userData: () => recoveryDirectory }) };
   }
   // Explicit isolated QA mode: hidden from the instant of construction.
   const win = new BrowserWindow({ width, height, show: process.env.GUANGYING_QA_HIDDEN === '1' ? false : show, webPreferences: {
@@ -70,6 +79,7 @@ async function createFixtureWindow({
     partition: info.partition,
   } });
   owned.set(win, info);
+  recoveries.set(win.webContents, info.recovery);
   try {
     onCreated(win);
     await win.loadFile(info.entry);

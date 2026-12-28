@@ -249,8 +249,8 @@ function timerClock() {
     clock.advance(400); useStore.getState().setText('recovery-a', `合成持续输入${i}`);
     check('continuous typing keeps one timer', clock.jobs.size, 1);
   }
-  check('continuous typing establishes recovery by 30s', writes[0].time, 30000);
-  check('max deadline reads newest completed state', writes[0].saved.project.elements[0].text, '合成持续输入73');
+  check('continuous typing refreshes recovery every 10s', writes.map(item => item.time), [10000, 20000, 30000]);
+  check('max deadline reads newest completed state', writes.map(item => item.saved.project.elements[0].text), ['合成持续输入23', '合成持续输入48', '合成持续输入73']);
   clock.advance(900);
   check('trailing save still captures final keystroke', writes.at(-1).saved.project.elements[0].text, '合成持续输入74');
   useStore.getState().setText('recovery-a', '关闭前最新合成文字');

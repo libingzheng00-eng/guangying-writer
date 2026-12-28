@@ -1,9 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo, useRef } from 'react';
 import { useStore } from '../store/store';
+import type { ScriptProject, ScriptSettings } from '../model/types';
 import { usePagination, type Placed, type PageInfo } from '../hooks/PaginationProvider';
+import { useGradualCount } from '../hooks/useGradualCount';
 import { plainPageNumber } from '../model/locks';
 import { TRANSLATION_LANGUAGES, type TranslationLanguage } from '../model/translation';
 import { StaticBlock } from './ScriptBlock';
+import { ReadingPlace } from './ReadingPlace';
 import { fontStackOf } from '../model/elements';
 import { PAPER_MM } from '../model/stats';
 import { deriveScenes } from '../model/project';
@@ -12,6 +15,9 @@ import { safeDisplayColor } from '../utils/displayValues';
 
 const PX_PER_MM = 96 / 25.4;
 
+/** 先认出正在看哪一页，再认出页里的哪一段。 */
+const PAGE_THEN_LINE = ['.preview__page', '[data-id]'];
+
 export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' | 'print') => void }) {
   const shownTranslation = useStore((s) => s.shownTranslation);
   const project = useStore((s) => s.project);
@@ -19,7 +25,7 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
   const zoom = useStore((s) => s.zoom);
   const setZoom = useStore((s) => s.setZoom);
   const { pages, lineHeightPx, contentWidthPx, readyKey } = usePagination();
-  const ready = readyKey === `${version}:A4`;
+  const scroller = useRef<HTMLDivElement>(null);
 
   const geo = useMemo(() => {
     const paper = PAPER_MM.A4;
@@ -55,63 +61,15 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
   // 核心红线：这里仅为 A4 纯文本打印。含卡片的创作版由写作布局导出，
   // 保留图片与正文的原位置关系，禁止把卡片统一搬到文末附页。
 
-  const renderPlaced = (p: Placed) => {
-    const el0 = p.elements[0];
-    const revColor = settings.revisionMode && el0.rev ? revMap[el0.rev] : undefined;
-    const el = p.elements[0];
-    // 双列的实测高度已经包含列内各段的 margin；保留其内部排版，
-    // 但必须与单列一样服从分页的行窗口及续页偏移，不能每页重画完整双列。
-    const block = p.kind === 'dual' ? (
-        <div className="sc-dual-row">
-          <div className="sc-dual-col">
-            {p.elements.filter((e) => (e.dual || 'left') === 'left').map((e) => (
-              <StaticBlock key={e.id} el={e} settings={settings} half />
-            ))}
-          </div>
-          <div className="sc-dual-col">
-            {p.elements.filter((e) => (e.dual || 'left') === 'right').map((e) => (
-              <StaticBlock key={e.id} el={e} settings={settings} half />
-            ))}
-          </div>
-        </div>
-      ) : (
-      <StaticBlock
-        el={el}
-        settings={settings}
-        spaceBefore={0}
-        revColor={revColor}
-        sceneNumber={
-          el.type === 'scene_heading' && settings.autoNumberScenes
-            ? {
-                left: settings.sceneNumber === 'left' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
-                right: settings.sceneNumber === 'right' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
-                text: stripSceneNumber(el.text),
-              }
-            : undefined
-        }
-      />
-    );
-
-    const skip = p.skipLines || 0;
-    // 打印红线：段前留白不能进入正文的行数裁剪窗，否则场次标题和末行会被截掉。
-    // 续页偏移只移动正文；续说/更多提示各占独立一行，不随正文向上移走。
-    return (
-      <div key={p.key} className="preview__placed" style={{ paddingTop: skip || p.kind === 'dual' ? 0 : p.spaceBefore * lineHeightPx }}>
-        {p.contd ? <div className="sc-contd" style={{ height: lineHeightPx, lineHeight: `${lineHeightPx}px` }}>{p.contd}</div> : null}
-        {p.lines === undefined ? block : (
-          <div className="preview__line-window" style={{ height: p.lines * lineHeightPx, overflow: 'hidden' }}>
-            <div style={{ transform: skip ? `translateY(${-skip * lineHeightPx}px)` : undefined }}>
-              {block}
-            </div>
-          </div>
-        )}
-        {p.more ? <div className="sc-more" style={{ height: lineHeightPx, lineHeight: `${lineHeightPx}px` }}>{settings.moreText}</div> : null}
-      </div>
-    );
-  };
+  // 先画前几页，其余随后分批补上。没画全之前不能声明就绪，否则 PDF 会缺页；导出会等到画全再开始抄。
+  // 重新分页时已经画出的页不收回，正在看的位置不会跳。
+  const exporting = useStore((s) => !!s.pdfExportMode);
+  const documentEpoch = useStore((s) => s.documentEpoch);
+  const mounted = useGradualCount(pages.length, { first: 3, step: 8, resetKey: documentEpoch });
+  const ready = readyKey === `${version}:A4` && mounted === pages.length;
 
   return (
-    <div className="preview" data-ready={ready ? 'true' : 'false'} data-pagination-key={readyKey || ''}>
+    <div className="preview" data-ready={ready ? 'true' : 'false'} data-pagination-key={readyKey || ''} data-exporting={exporting || undefined}>
       <div className="preview__bar">
         <span className="preview__label">A4 纯文本打印预览 · 剧本 {pages.length} 页</span>
         <div className="spacer" />
@@ -136,44 +94,44 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
           导出 A4 纯文本
         </button>
       </div>
-      <div className="preview__scroll" style={{ ['--zoom' as string]: zoom }}>
-        {pages.map((page, i) => (
+      <ReadingPlace host={scroller} lines={PAGE_THEN_LINE} sheets=".preview__page" zoom={zoom} layout={[pages]} epoch={documentEpoch} />
+      <div ref={scroller} className="preview__scroll" style={{ ['--zoom' as string]: zoom }}>
+        {pages.slice(0, mounted).map((page, i) => (
           <PageCard
             key={i}
             page={page}
             index={i}
             geo={geo}
             showTitle={showTitle && i === 0}
-            project={project}
+            titlePage={project.titlePage}
+            settings={settings}
             contentWidthPx={contentWidthPx}
-          >
-            {showTitle && i === 0 ? null : page.items.map(renderPlaced)}
-          </PageCard>
+            lineHeightPx={lineHeightPx}
+            revMap={revMap}
+            sceneNo={sceneNo}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function PageCard({
-  page,
-  index,
-  geo,
-  showTitle,
-  project,
-  contentWidthPx,
-  children,
-}: {
+interface PageCardProps {
   page: PageInfo;
   index: number;
   geo: { w: number; h: number; pt: number; pb: number; pl: number; pr: number };
   showTitle: boolean;
-  project: ReturnType<typeof useStore.getState>['project'];
+  titlePage: ScriptProject['titlePage'];
+  settings: ScriptSettings;
   contentWidthPx: number;
-  children: React.ReactNode;
-}) {
-  const s = project.settings;
-  const num = index + (project.titlePage.show && s.titlePageBreak ? 0 : s.startPageAt);
+  lineHeightPx: number;
+  revMap: Record<string, string>;
+  sceneNo: Record<string, string>;
+}
+
+/** 一页。只在这一页的内容或版式变了才重画：缩放、换译文显示时其余页不动。 */
+const PageCard = memo(function PageCard({ page, index, geo, showTitle, titlePage, settings: s, contentWidthPx, lineHeightPx, revMap, sceneNo }: PageCardProps) {
+  const num = index + (titlePage.show && s.titlePageBreak ? 0 : s.startPageAt);
   const showNum = s.showPageNumbers && !showTitle && (page.label !== undefined || num >= s.startPageAt);
   return (
     <div
@@ -193,11 +151,11 @@ function PageCard({
           className="page__num"
           style={{ top: Math.max(6, geo.pt * 0.42), right: Math.max(8, geo.pr * 0.5), fontSize: `${s.fontSize}pt` }}
         >
-          {page.label ?? plainPageNumber(index, project.titlePage.show && s.titlePageBreak, s.startPageAt)}
+          {page.label ?? plainPageNumber(index, titlePage.show && s.titlePageBreak, s.startPageAt)}
         </div>
       ) : null}
       {showTitle ? (
-        <TitlePageBlock project={project} />
+        <TitlePageBlock titlePage={titlePage} settings={s} />
       ) : (
         <div
           className="page__body"
@@ -208,16 +166,69 @@ function PageCard({
             lineHeight: s.lineHeight,
           }}
         >
-          {children}
+          {page.items.map((item) => <PlacedBlock key={item.key} placed={item} settings={s} lineHeightPx={lineHeightPx} revMap={revMap} sceneNo={sceneNo} />)}
         </div>
       )}
     </div>
   );
+});
+
+function PlacedBlock({ placed: p, settings, lineHeightPx, revMap, sceneNo }: { placed: Placed } & Pick<PageCardProps, 'settings' | 'lineHeightPx' | 'revMap' | 'sceneNo'>) {
+  const el = p.elements[0];
+  const revColor = settings.revisionMode && el.rev ? revMap[el.rev] : undefined;
+  // 双列的实测高度已经包含列内各段的 margin；保留其内部排版，
+  // 但必须与单列一样服从分页的行窗口及续页偏移，不能每页重画完整双列。
+  const block = p.kind === 'dual' ? (
+    <div className="sc-dual-row">
+      <div className="sc-dual-col">
+        {p.elements.filter((e) => (e.dual || 'left') === 'left').map((e) => (
+          <StaticBlock key={e.id} el={e} settings={settings} half />
+        ))}
+      </div>
+      <div className="sc-dual-col">
+        {p.elements.filter((e) => (e.dual || 'left') === 'right').map((e) => (
+          <StaticBlock key={e.id} el={e} settings={settings} half />
+        ))}
+      </div>
+    </div>
+  ) : (
+    <StaticBlock
+      el={el}
+      settings={settings}
+      spaceBefore={0}
+      revColor={revColor}
+      sceneNumber={
+        el.type === 'scene_heading' && settings.autoNumberScenes
+          ? {
+              left: settings.sceneNumber === 'left' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
+              right: settings.sceneNumber === 'right' || settings.sceneNumber === 'both' ? sceneNo[el.id] : undefined,
+              text: stripSceneNumber(el.text),
+            }
+          : undefined
+      }
+    />
+  );
+
+  const skip = p.skipLines || 0;
+  // 打印红线：段前留白不能进入正文的行数裁剪窗，否则场次标题和末行会被截掉。
+  // 续页偏移只移动正文；续说/更多提示各占独立一行，不随正文向上移走。
+  return (
+    <div className="preview__placed" style={{ paddingTop: skip || p.kind === 'dual' ? 0 : p.spaceBefore * lineHeightPx }}>
+      {p.contd ? <div className="sc-contd" style={{ height: lineHeightPx, lineHeight: `${lineHeightPx}px` }}>{p.contd}</div> : null}
+      {p.lines === undefined ? block : (
+        // 只裁上下：修订色条画在正文左边一点，左右也裁就会被切掉。
+        <div className="preview__line-window" style={{ height: p.lines * lineHeightPx, overflow: 'visible clip' }}>
+          <div style={{ transform: skip ? `translateY(${-skip * lineHeightPx}px)` : undefined }}>
+            {block}
+          </div>
+        </div>
+      )}
+      {p.more ? <div className="sc-more" style={{ height: lineHeightPx, lineHeight: `${lineHeightPx}px` }}>{settings.moreText}</div> : null}
+    </div>
+  );
 }
 
-export function TitlePageBlock({ project }: { project: ReturnType<typeof useStore.getState>['project'] }) {
-  const tp = project.titlePage;
-  const s = project.settings;
+function TitlePageBlock({ titlePage: tp, settings: s }: Pick<PageCardProps, 'titlePage' | 'settings'>) {
   return (
     <div className="title-page" style={{ fontFamily: fontStackOf(s.fontKey) }}>
       <div className="title-page__main">

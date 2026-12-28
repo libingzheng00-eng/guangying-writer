@@ -2,12 +2,15 @@ import { useCallback, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { bridge } from '../io/native';
 import { parseProject, projectFileNotice, serializeProject } from '../io/zhsp';
-import { fromFdx, toFdx } from '../io/fdx';
-import { fromPlainText, toHtml, toMarkdown, toPlainText } from '../io/textscript';
-import { createProject, newElement, sceneHeadings } from '../model/project';
+import { toFdx } from '../io/fdx';
+import { draftName, isDraftFile, keepOwnNumbers, projectFromDraft, readDraftFile } from '../io/draftFile';
+import { toHtml, toMarkdown, toPlainText } from '../io/textscript';
+import { newElement, sceneHeadings } from '../model/project';
+import { isBlank } from '../utils/text';
 import type { ElementType } from '../model/types';
 import { buildCreativePdf } from '../io/creativePdf';
 import { buildPrintPdf } from '../io/printPdf';
+import { createRest } from '../utils/rest';
 import { loadStoredWritingContext } from './writingContext';
 import { askChoice } from './choiceDialog';
 
@@ -36,7 +39,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
   const openingRequest = useRef(0);
   const opening = useRef(false);
   const pdfRequest = useRef(0);
+  const exporting = useRef(false);
   const [isOpening, setIsOpening] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const save = useCallback(
     async (asNew = false) => {
@@ -91,18 +96,11 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       // document, recovery draft or the last successfully opened recent entry.
       let project;
       let filePath: string | null = null;
-      if (res.path.toLowerCase().endsWith('.fdx')) {
-        const { elements, title, sceneMeta } = fromFdx(res.content);
-        const p = createProject(res.path.split(/[\\/]/).pop()?.replace(/\.fdx$/i, '') || '导入的剧本');
-        p.elements = elements.length ? elements : [newElement('action', '')];
-        p.sceneMeta = sceneMeta;
-        if (title && Object.values(title).some(Boolean)) Object.assign(p.titlePage, title, { show: true });
-        project = p;
-      } else if (/\.(txt|md)$/i.test(res.path)) {
-        const elements = fromPlainText(res.content);
-        const p = createProject(res.path.split(/[\\/]/).pop()?.replace(/\.(txt|md)$/i, '') || '导入的剧本');
-        p.elements = elements;
-        project = p;
+      let summary = '';
+      if (isDraftFile(res)) {
+        const draft = readDraftFile(res);
+        project = projectFromDraft(draftName(res.path), draft);
+        summary = draft.summary;
       } else {
         project = parseProject(res.content);
         filePath = res.path;
@@ -126,7 +124,7 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       loadProject(project, filePath, relocatedContext || undefined);
       if (!filePath) store.setState({ dirty: true });
       activate.current?.();
-      notify('已打开剧本', 'ok');
+      notify(summary ? `已打开剧本：${summary}` : '已打开剧本', 'ok');
       if (res.openToken) {
         try {
           if (!await bridge.commitOpen(res.openToken, project.name)) notify('剧本已打开，但最近项目记录未能更新。', 'error');
@@ -158,10 +156,12 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
         notify('导入期间已切换剧本，请重新选择要导入的文件。', 'error');
         return false;
       }
-      const isFdx = res.path.toLowerCase().endsWith('.fdx');
-      const fdx = isFdx ? fromFdx(res.content) : null;
-      const elements = fdx ? fdx.elements : fromPlainText(res.content);
-      const importedMeta = fdx?.sceneMeta || [];
+      if (res.openToken) {
+        notify('这是光影写手的工程文件，请从「文件 → 打开…」打开。', 'error');
+        return false;
+      }
+      const draft = readDraftFile(res);
+      const { elements } = draft;
       if (!elements.length) {
         notify('没有识别到内容', 'error');
         return false;
@@ -169,8 +169,8 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       const current = store.getState();
       const hasDraft = !!document.querySelector('[data-project-draft-pending="true"]');
       const choice = await askChoice({
-        title: '导入文本 / FDX',
-        message: `识别到 ${elements.length} 个元素。要怎样放进当前剧本？`,
+        title: '导入 Word / 文本 / FDX',
+        message: `${draft.summary || `识别到 ${elements.length} 个元素`}。要怎样放进当前剧本？`,
         warning: current.dirty || hasDraft ? '当前剧本有未保存的修改。选择「替换整个剧本」会放弃这些修改。' : undefined,
         options: [
           { value: 'append', label: '追加到剧本末尾', tone: 'primary' },
@@ -183,16 +183,15 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       if (choice === 'cancel' || store.getState().documentEpoch !== documentEpoch) return false;
       if (choice === 'append') {
         mutate((p) => {
+          keepOwnNumbers(p, draft);
+          // 当前剧本还没动笔时，不留下前面那个空场次，免得导入的第一场变成第 2 场。
+          if (!p.sceneMeta.length && p.elements.every((element) => isBlank(element.text))) p.elements = [];
           p.elements.push(...elements);
-          p.sceneMeta.push(...importedMeta);
+          p.sceneMeta.push(...draft.sceneMeta);
         });
       } else {
-        const p = createProject(store.getState().project.name);
-        p.elements = elements;
-        p.sceneMeta = importedMeta;
-        if (fdx?.title && Object.values(fdx.title).some(Boolean)) Object.assign(p.titlePage, fdx.title, { show: true });
         beforeReplace.current?.();
-        loadProject(p, null);
+        loadProject(projectFromDraft(store.getState().project.name, draft), null);
         store.setState({ dirty: true });
       }
       activate.current?.();
@@ -209,7 +208,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
 
   const exportPdf = useCallback(async (mode: 'creative' | 'print' = 'creative') => {
     const { project, documentEpoch, version, setView, notify, view, pdfExportMode, setPdfExportMode } = store.getState();
-    if (pdfExportMode) return;
+    if (pdfExportMode || exporting.current) return;
+    exporting.current = true;
+    setIsExporting(true);
     const request = ++pdfRequest.current;
     const exportView = mode === 'creative' ? 'write' : 'preview';
     const scrollTop = document.querySelector('.editor')?.scrollTop || 0;
@@ -218,10 +219,13 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     let invalidated = false;
     let interruptWait!: () => void;
     const interrupted = new Promise<void>(resolve => { interruptWait = resolve; });
+    const sameScript = () => {
+      const state = store.getState();
+      return state.documentEpoch === documentEpoch && state.project === project && state.version === version;
+    };
     const isCurrent = () => {
       const state = store.getState();
-      return request === pdfRequest.current && state.documentEpoch === documentEpoch &&
-        state.project === project && state.version === version && state.view === exportView && state.pdfExportMode === mode;
+      return request === pdfRequest.current && sameScript() && state.view === exportView && state.pdfExportMode === mode;
     };
     const unsubscribe = store.subscribe(() => {
       if (!isCurrent()) { invalidated = true; interruptWait(); }
@@ -235,6 +239,34 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       await Promise.race([Promise.resolve(promise), interrupted]);
       assertCurrent();
     };
+    let exportViewLeft = false;
+    const leaveExportView = () => {
+      if (exportViewLeft) return;
+      exportViewLeft = true;
+      unsubscribe();
+      if (request !== pdfRequest.current) return;
+      const restoreView = !invalidated && isCurrent();
+      // Keep context persistence suppressed while undoing our temporary view.
+      // A later document or an explicit user view choice owns its own position.
+      if (restoreView) setView(view);
+      if (store.getState().pdfExportMode === mode) setPdfExportMode(null);
+      if (!restoreView && store.getState().documentEpoch === documentEpoch) {
+        setView(store.getState().view);
+      }
+      if (restoreView && view === 'write' && exportView !== 'write') {
+        const focus = store.getState().focus;
+        // 写作页在后台准备好才换上来，等它出现再放回原来的滚动位置。
+        const restoreScroll = (attempts: number) => requestAnimationFrame(() => {
+          const current = store.getState();
+          if (request !== pdfRequest.current || current.documentEpoch !== documentEpoch ||
+              current.view !== 'write' || current.pdfExportMode || current.focus !== focus) return;
+          const editor = document.querySelector('.editor');
+          if (editor) editor.scrollTop = scrollTop;
+          else if (attempts > 1) restoreScroll(attempts - 1);
+        });
+        restoreScroll(120);
+      }
+    };
     try {
       const selector = mode === 'creative' ? '.editor__scroll[data-ready="true"]' : '.preview[data-ready="true"]';
       const paginationKey = `${version}:${mode === 'creative' ? project.settings.paper : 'A4'}`;
@@ -247,43 +279,45 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
         await waitFor(new Promise(r => setTimeout(r, 50)));
       }
       if (!ready) throw new Error('排版尚未就绪，请稍后重试。');
+      const canvas = ready;
       await waitFor(document.fonts?.ready);
       await waitFor(waitForPrintableAssets());
-      if (document.querySelector(selector) !== ready || ready.dataset.paginationKey !== paginationKey) {
-        throw new Error('排版已经改变，请重新导出。');
-      }
+      // 刚放大、刚收起进度栏就导出时，稿纸还在半路滑动：先让它一步到位，不把途中的大小和位置抄进文件。
+      canvas.getAnimations?.({ subtree: true }).forEach((motion) => motion.finish());
+      const assertSameLayout = () => {
+        if (document.querySelector(selector) !== canvas || canvas.dataset.paginationKey !== paginationKey) {
+          throw new Error('排版已经改变，请重新导出。');
+        }
+      };
+      assertSameLayout();
       // Both modes hand native code a frozen display snapshot before any Save
       // dialog opens. A4 must never print the later live main-window document.
-      const opts = mode === 'creative' ? buildCreativePdf(ready) : buildPrintPdf(ready);
+      // 长剧本分段抄写，界面不用停着等；每次接着抄之前都核对稿子、外观和窗口大小没变，前后不会拼成两种样子。
+      const appearance = () => {
+        const { appTheme, fontColor, shownTranslation } = store.getState();
+        return [appTheme, fontColor, shownTranslation, canvas.offsetWidth, canvas.offsetHeight].join();
+      };
+      const frozen = appearance();
+      const rest = createRest(() => {
+        assertCurrent();
+        assertSameLayout();
+        if (appearance() !== frozen) throw new Error('窗口或外观已经改变，请重新导出。');
+      });
+      const opts = await (mode === 'creative' ? buildCreativePdf(canvas, rest) : buildPrintPdf(canvas, rest));
+      assertCurrent();
+      // 版面已经冻结，后面不再看界面：先回到作者原来的页面，选位置、生成文件时可以接着写。
+      leaveExportView();
       const file = await bridge.exportPdf({ ...opts, name: `${project.name}-${mode === 'creative' ? '创作版' : 'A4纯文本'}.pdf` });
       if (file) {
-        notify(`已导出${isCurrent() ? '' : '先前版本'} PDF：${file}`, 'ok');
+        notify(`已导出${sameScript() ? '' : '先前版本'} PDF：${file}`, 'ok');
         bridge.showInFolder(file);
       }
     } catch (err) {
       notify(`导出失败：${(err as Error).message}`, 'error');
     } finally {
-      unsubscribe();
-      if (request === pdfRequest.current) {
-        const restoreView = !invalidated && isCurrent();
-        // Keep context persistence suppressed while undoing our temporary view.
-        // A later document or an explicit user view choice owns its own position.
-        if (restoreView) setView(view);
-        if (store.getState().pdfExportMode === mode) setPdfExportMode(null);
-        if (!restoreView && store.getState().documentEpoch === documentEpoch) {
-          setView(store.getState().view);
-        }
-        if (restoreView && view === 'write' && exportView !== 'write') {
-          const focus = store.getState().focus;
-          requestAnimationFrame(() => {
-            const current = store.getState();
-            if (request !== pdfRequest.current || current.documentEpoch !== documentEpoch ||
-                current.view !== 'write' || current.pdfExportMode || current.focus !== focus) return;
-            const editor = document.querySelector('.editor');
-            if (editor) editor.scrollTop = scrollTop;
-          });
-        }
-      }
+      leaveExportView();
+      exporting.current = false;
+      setIsExporting(false);
     }
   }, [store]);
 
@@ -316,6 +350,9 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     beforeReplace.current?.();
     store.getState().newProject();
     activate.current?.();
+    // 新稿直接可写：光标放进第一行，不用再点一下，立刻打的字也不会丢。
+    const first = store.getState().project.elements[0];
+    if (first) store.getState().requestFocus(first.id, 'start');
     notify('已新建剧本');
     return true;
   }, [store]);
@@ -334,16 +371,13 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
 
   const insertScene = useCallback(() => {
     if (store.getState().view === 'character-lines' || store.getState().view === 'bilingual') { store.getState().notify('请先回到写作页，再编辑段落。'); return; }
-    const { activeId, project, insertAfter, requestFocus } = store.getState();
+    const { activeId, project, insertSceneAfter } = store.getState();
     if (!activeId) return;
     const idx = project.elements.findIndex((e) => e.id === activeId);
     if (idx < 0) return;
     let end = idx + 1;
     while (end < project.elements.length && project.elements[end].type !== 'scene_heading') end += 1;
-    const before = project.elements[end - 1];
-    const id = insertAfter(before.id, 'scene_heading');
-    insertAfter(id, 'action');
-    requestFocus(id, 'end');
+    insertSceneAfter(project.elements[end - 1].id);
   }, [store]);
 
   const makeDual = useCallback(() => {
@@ -387,5 +421,5 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
     window.dispatchEvent(new Event('guangying:find'));
   }, [store]);
 
-  return { save, isSaving, isOpening, open, openRecent, relocateRecent, openFromFinder, importAny, exportPdf, exportAs, newFile, setElementType, insertScene, makeDual, openFind, sceneHeadings };
+  return { save, isSaving, isOpening, isExporting, open, openRecent, relocateRecent, openFromFinder, importAny, exportPdf, exportAs, newFile, setElementType, insertScene, makeDual, openFind, sceneHeadings };
 }

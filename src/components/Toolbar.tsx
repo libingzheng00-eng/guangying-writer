@@ -9,6 +9,8 @@ import { safeDisplayColor } from '../utils/displayValues';
 import { usePagination } from '../hooks/PaginationProvider';
 import { pageLockFromPages, plainPageNumber } from '../model/locks';
 import { askChoice } from '../app/choiceDialog';
+import { useSlidingHighlight } from '../hooks/useSlidingHighlight';
+import { leaveCopyOf } from '../utils/motion';
 
 const VIEWS: { key: ViewMode; label: string }[] = [
   { key: 'write', label: '写作' },
@@ -48,6 +50,8 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuPopupRef = useRef<HTMLDivElement>(null);
   const menuFocusEdge = useRef<'first' | 'last'>('first');
+  const viewTabs = useRef<HTMLDivElement>(null);
+  useSlidingHighlight(viewTabs);
   const menuId = useId();
   const menuOpen = menu === 'file' && !modalOpen;
 
@@ -106,7 +110,9 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
   };
 
   useLayoutEffect(() => {
-    if (menuOpen) focusMenuEdge(menuFocusEdge.current);
+    if (!menuOpen) return;
+    focusMenuEdge(menuFocusEdge.current);
+    return leaveCopyOf(menuPopupRef.current!);
   }, [menuOpen]);
   useEffect(() => {
     if (modalOpen) setMenu(null);
@@ -146,7 +152,7 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
   };
 
   return (
-    <div className="toolbar" onClickCapture={(event) => {
+    <div className="toolbar" data-revisions={revisionMode || undefined} onClickCapture={(event) => {
       if (menuOpen && !menuRef.current?.contains(event.target as Node)) closeMenu();
     }}>
       <div className="toolbar__group toolbar__document">
@@ -156,7 +162,7 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
         </button>
       </div>
 
-      <div className="toolbar__group segmented toolbar__views">
+      <div ref={viewTabs} className="toolbar__group segmented toolbar__views">
         {VIEWS.map((v) => (
           <button key={v.key} className={view === v.key ? 'is-active' : ''} onClick={() => setView(v.key)}>
             {v.label}
@@ -217,6 +223,8 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
       </>}
       </div>
 
+      {/* 只在某个视图出现的两组工具，在别的视图里也留着位置：左边的文件名和视图按钮从不因为切换而移动。 */}
+      {revisionMode && view === 'character-lines' ? <div className="toolbar__group toolbar__revisions" aria-hidden="true" /> : null}
       {view !== 'character-lines' && revisionMode ? (
         <div className="toolbar__group toolbar__revisions" title="修订稿颜色（可横向滚动）">
           <span className="rev-label">修订</span>
@@ -245,10 +253,10 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
             title="选择多个正文段落后统一删除"
             onClick={() => setWritingSelectionMode(!writingSelectionMode)}
           >
-            <Icon name="select" />{writingSelectionMode ? '完成多选' : '多选段落'}
+            {writingSelectionMode ? <>完成<span className="toolbar__label">多选</span></> : <><Icon name="select" /><span className="toolbar__label">多选段落</span></>}
           </button>
         </div>
-      ) : null}
+      ) : <div className="toolbar__group toolbar__toggle-space" aria-hidden="true" />}
 
       <div className="spacer" />
 
@@ -278,7 +286,7 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
               {onOpenHome ? <Item label="启动页 / 最近项目" onClick={() => runMenuAction(onOpenHome)} /> : null}
               <Item label="另存为…" onClick={() => runMenuAction(() => commands.save(true))} />
               <div className="menu__sep" role="separator" />
-              <Item label="导入文本 / FDX…" onClick={() => runMenuAction(commands.importAny)} />
+              <Item label="导入 Word / 文本 / FDX…" onClick={() => runMenuAction(commands.importAny)} />
               <div className="menu__sep" role="separator" />
               <Item label="导出创作版 PDF（原位卡片）…" onClick={() => runMenuAction(() => commands.exportPdf('creative'))} />
               <Item label="导出 A4 纯文本 PDF…" onClick={() => runMenuAction(() => commands.exportPdf('print'))} />
@@ -293,7 +301,7 @@ export function Toolbar({ commands, onOpenSettings, onOpenTitle, onOpenHome, onO
             </div>
           ) : null}
         </div>
-        <button className="btn btn--ghost toolbar__labeled" onClick={onOpenSettings}>
+        <button className="btn btn--ghost toolbar__labeled" title="设置" onClick={onOpenSettings}>
           <Icon name="settings" /><span className="toolbar__label">设置</span>
         </button>
       </div>

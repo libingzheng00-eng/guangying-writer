@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useStore } from '../../store/store';
 import type { BoardLink } from '../../model/types';
 import { stopMouse, stopWheel, type Layout } from './boardShared';
@@ -15,7 +15,7 @@ function connectionPath(a: Layout, b: Layout) {
   const controls = Math.abs(dx) >= Math.abs(dy) ? `${x} ${start.y}, ${x} ${end.y}` : `${start.x} ${y}, ${end.x} ${y}`;
   return { d: `M ${start.x} ${start.y} C ${controls}, ${end.x} ${end.y}`, x, y };
 }
-export function BoardLinks({ links, layouts, selectedLink, zoom, onSelect, onFinish }: { links: BoardLink[]; layouts: Map<string, Layout>; selectedLink: string | null; zoom: number; onSelect: (id: string) => void; onFinish: () => void }) {
+export const BoardLinks = memo(function BoardLinks({ links, layouts, selectedLink, zoom, onSelect, onFinish }: { links: BoardLink[]; layouts: Map<string, Layout>; selectedLink: string | null; zoom: number; onSelect: (id: string) => void; onFinish: () => void }) {
   return <svg className="board-links" aria-label="卡片关系线">
     {links.map((link) => {
       const a = layouts.get(link.from), b = layouts.get(link.to); if (!a || !b) return null;
@@ -27,7 +27,7 @@ export function BoardLinks({ links, layouts, selectedLink, zoom, onSelect, onFin
       </g>;
     })}
   </svg>;
-}
+});
 function LinkLabel({ link, selected, onSelect, onFinish }: { link: BoardLink; selected: boolean; onSelect: (id: string) => void; onFinish: () => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(link.note || '');

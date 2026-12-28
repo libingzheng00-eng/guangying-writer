@@ -93,9 +93,12 @@
   .app-shell[data-theme] .editor > .write-progress .write-progress__label { cursor: pointer; border-radius: 6px; }
   .app-shell[data-theme] .editor > .write-progress .write-progress__label:hover { background: var(--control-hover); }
   .app-shell[data-theme] .editor > .write-progress .write-progress__label:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .app-shell[data-theme] .editor > .write-progress .write-progress__value strong { text-align: right; }
+  .app-shell[data-theme] .editor > .write-progress .write-progress__target { position: relative; }
   .app-shell[data-theme] .editor > .write-progress .write-progress__target-input {
-    width: 3.2em; min-width: 0; height: 1.4em; padding: 0 2px; border: 1px solid var(--accent); border-radius: 4px;
-    background: var(--control-bg); color: var(--text); font: inherit; font-size: 18px; text-align: center; box-shadow: none; outline: none;
+    position: absolute; z-index: 3; top: 50%; left: 0; transform: translateY(-50%);
+    width: calc(4ch + 6px); min-width: 0; height: 24px; padding: 0; border: 1px solid var(--accent); border-radius: 4px;
+    background: var(--control-bg); color: var(--text); font: inherit; text-align: center; box-shadow: none; outline: none;
     -moz-appearance: textfield;
   }
   .app-shell[data-theme] .editor > .write-progress .write-progress__target-input::-webkit-inner-spin-button,
@@ -112,7 +115,10 @@
     box-sizing: border-box;
     justify-content: flex-start;
   }
-  .editor > .write-progress .write-progress__scene-no { margin-left: 4px; }
+  /* 场号可以略微伸进右边一格（那一格的场号已经让出位置），点到伸出去的部分仍算右边那一格。 */
+  .editor > .write-progress .write-progress__scene { overflow: visible; }
+  .editor > .write-progress .write-progress__scene-no { position: relative; z-index: 1; margin-left: 4px; overflow: visible; pointer-events: none; }
+  .editor > .write-progress .write-progress__scene-no[data-crowded] { visibility: hidden; }
   .editor > .write-progress .write-progress__over { position: absolute; right: 0; top: 0; pointer-events: none; }
 
   /* 进度栏收起 / 展开把手：与侧栏把手同一形式，挂在栏底中央；只是本机界面偏好。 */

@@ -69,11 +69,12 @@ function harness(platform = 'darwin', initialDisk) {
     ftruncateSync: fd => state.disk.set(handles.get(fd), ''),
     renameSync: (from, to) => { state.renames.push({ from, to }); state.disk.set(to, state.disk.get(from)); state.disk.delete(from); },
     unlinkSync: file => state.disk.delete(file),
-    readFileSync(file) {
+    readFileSync(file, encoding) {
       if (typeof file === 'number') file = handles.get(file);
       state.reads.push(file);
       if (!state.disk.has(file)) throw Object.assign(new Error('synthetic missing'), { code: 'ENOENT' });
-      return state.disk.get(file);
+      const data = state.disk.get(file);
+      return encoding ? data : Buffer.from(data); // 与真实 fs 一致：不写编码时返回字节
     },
     writeFileSync(file, data, encoding) {
       if (typeof file === 'number') file = handles.get(file);
@@ -126,6 +127,7 @@ function harness(platform = 'darwin', initialDisk) {
       if (name === './security') return require('../electron/security');
       if (name === './fileAccess') return require('../electron/fileAccess');
       if (name === './recentProjects') return require('../electron/recentProjects');
+      if (name === './recoveryFile') return require('../electron/recoveryFile');
       if (name === './projectSave') return {
         saveProjectFile(file, content) {
           state.helperCalls.push({ file, content });
@@ -157,6 +159,11 @@ async function main() {
   eq(s.windows.length, 1, 'VM created only a fake window');
   eq(s.windows[0].options.titleBarStyle, 'hiddenInset', 'macOS keeps its existing inset title bar');
   deep(s.windows[0].options.trafficLightPosition, { x: 16, y: 20 });
+  // 窗口自己的底色跟着界面的日间、夜间走，夜间拉大窗口时边上不会先露出一块白。
+  const backdrops = [];
+  s.windows[0].setBackgroundColor = color => backdrops.push(color);
+  for (const color of ['#111113', null, '#f7f7f8']) s.windows[0].webEvents.get('did-change-theme-color')({}, color);
+  deep(backdrops, ['#111113', '#f7f7f8'], 'window backdrop follows the theme colour the page announces');
   ok(h.handlers.has('dialog:save') && h.handlers.has('dialog:saveAs') && h.handlers.has('pdf:export'));
   // Establish write authority through the real native-open handler, not by
   // trusting an arbitrary renderer path or seeding the authorization ledger.

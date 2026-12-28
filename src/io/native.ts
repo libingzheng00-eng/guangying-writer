@@ -1,4 +1,5 @@
 /** 与 Electron 主进程通信的桥接层（浏览器环境下自动降级） */
+import type { WordParts } from './wordText';
 
 export interface PdfOptions {
   pageSize: { width: number; height: number }; // 微米
@@ -28,11 +29,16 @@ export interface NativeApi {
   removeRecent?: (id: string) => Promise<RecentProject[]>;
   onMenu: (cb: (action: string) => void) => () => void;
   getInfo: () => Promise<{ version: string; platform: string }>;
+  /** 恢复点的硬盘副本；write 完成即已写进硬盘。旧版主进程没有这两项。 */
+  readRecovery?: () => Promise<string | null>;
+  writeRecovery?: (payload: { content: string; keepPrevious?: boolean }) => Promise<void>;
 }
 
 export interface NativeOpenResult {
   path: string;
   content: string;
+  /** .docx 的正文和样式 XML；此时 content 为空。 */
+  word?: WordParts;
   openToken?: string;
   /** Main-owned recent record's former location, only after native relocation. */
   previousPath?: string;
@@ -60,6 +66,12 @@ export function isElectron(): boolean {
 
 export function api(): NativeApi | null {
   return typeof window !== 'undefined' && window.api ? window.api : null;
+}
+
+/** 没有硬盘副本时（浏览器、旧版主进程）返回 null，恢复点仍只写 localStorage。 */
+export function recoveryDisk() {
+  const { readRecovery: read, writeRecovery: write } = api() || {};
+  return read && write ? { read, write } : null;
 }
 
 /** 浏览器降级：用下载的方式保存文件 */

@@ -190,6 +190,16 @@ let root;
   await act(async () => state().undo());
   check('selected Enter undo restores exact prior document', texts(), ['首段余文', '保留的第二段。']);
 
+  // 有字的一段换成场次标题时会多出一层带场号的外框。外框沿用旧节点的话，旧字会留在场号左边，还会印进创作版 PDF。
+  await reset('只该出现一次');
+  await act(async () => { block('editing-a').focus(); setCaret(block('editing-a'), 2); });
+  for (const [type, shown] of [['scene_heading', '1只该出现一次'], ['action', '只该出现一次'], ['scene_heading', '1只该出现一次']]) {
+    await act(async () => state().setType('editing-a', type));
+    check(`text appears exactly once after changing to ${type}`, document.querySelector('.script-flow').firstElementChild.textContent, shown);
+    check(`caret survives changing to ${type}`, [document.activeElement === block('editing-a'), caretOffset(block('editing-a'))], [true, 2]);
+    for (const n of document.querySelectorAll('.script-flow [contenteditable]')) n.tabIndex = 0;
+  }
+
   await reset('起始段', [{ id: 'editing-scene', type: 'scene_heading', text: '内景 合成空间 日' }]);
   await act(async () => {
     const range = document.createRange(); range.selectNodeContents(document.querySelector('.script-flow'));

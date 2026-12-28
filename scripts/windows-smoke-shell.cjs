@@ -110,7 +110,7 @@ async function verifySettingsUi(label) {
   await key('Escape'); await until(`!document.querySelector('.modal[aria-modal="true"]')`, label + ' settings closes');
 }
 async function command(keyCode, modifiers) {
-  // Electron 44.7.0 sendInputEvent forwards a Blink event without an NSEvent.
+  // Electron 44.13.3 sendInputEvent forwards a Blink event without an NSEvent.
   // Cocoa performKeyEquivalent therefore cannot dispatch these native menus.
   // Keep Windows keyboard coverage and test the actual Mac MenuItem separately;
   // never synthesize menu:action or add a production DOM shortcut fallback.
@@ -194,7 +194,7 @@ function loadProductionMain() {
   const Module = require('node:module');
   const originalLoad = Module._load;
   const facade = Object.create(require('electron'));
-  // Electron 44.7.0 base-window-options.md: construction-only macOS geometry
+  // Electron 44.13.3 base-window-options.md: construction-only macOS geometry
   // option. Scope the dependency substitution to main.js, restore immediately,
   // and leave PDF/probe windows plus every security preference untouched.
   Object.defineProperty(facade, 'BrowserWindow', { value: new Proxy(BrowserWindow, {

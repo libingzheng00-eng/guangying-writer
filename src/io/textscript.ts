@@ -1,86 +1,11 @@
 import type { ElementType, ScriptProject } from '../model/types';
-import { newElement } from '../model/project';
 import { ELEMENT_ORDER, fontStackOf } from '../model/elements';
-import { escapeHtml, plain, toLines } from '../utils/text';
+import { escapeHtml, plain } from '../utils/text';
+import { draftFromText } from './draftText';
 
-const SCENE_RE = /^(\d+[.、．]\s*|[第]\s*[0-9一二三四五六七八九十百]+\s*[场鏡镜]\s*[.、．:-]?\s*)?(内景|外景|内外景|内\/外景|外\/内景|INT|EXT|int|ext|I\/E)[\s.．、:：-]/;
-const TRANSITION_RE = /^(切至|切出|切入|淡入|淡出|叠化|溶至|黑场|白场|淡入淡出|字幕|FADE|CUT TO)[\s]?[：:]?[\s]?[.。]?$/;
-const SHOT_RE = /^(特写|大特写|近景|中景|全景|远景|俯拍|仰拍|跟拍|主观|插入|推镜|摇镜|广角|CLOSE UP|CU)[\s]?[-—–:：]/i;
-
-/**
- * 智能解析中文纯文本剧本
- * 支持「1. 内景 咖啡厅 日」「内景 咖啡厅 日」等常见写法
- */
+/** 把纯文本旧稿认成剧本段落，规则见 draftText.ts。 */
 export function fromPlainText(text: string): ScriptProject['elements'] {
-  const raw = toLines(text);
-  const out: ScriptProject['elements'] = [];
-  let pendingAction: string[] = [];
-
-  const flushAction = () => {
-    if (pendingAction.length) {
-      out.push(newElement('action', pendingAction.join('<br>')));
-      pendingAction = [];
-    }
-  };
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const line = raw[i].replace(/\s+$/, '');
-    const s = line.trim();
-    const prev = out[out.length - 1] || null;
-    const next = (raw[i + 1] || '').trim();
-
-    if (!s) {
-      flushAction();
-      continue;
-    }
-    if (SCENE_RE.test(s) && s.length <= 40) {
-      flushAction();
-      out.push(newElement('scene_heading', escapeLine(s)));
-      continue;
-    }
-    if (TRANSITION_RE.test(s) && s.length <= 16) {
-      flushAction();
-      out.push(newElement('transition', escapeLine(s)));
-      continue;
-    }
-    if (SHOT_RE.test(s) && s.length <= 40) {
-      flushAction();
-      out.push(newElement('shot', escapeLine(s)));
-      continue;
-    }
-    if (/^[（(].+[）)]$/.test(s)) {
-      flushAction();
-      out.push(newElement('parenthetical', escapeLine(s)));
-      continue;
-    }
-
-    const prevAllowsCharacter =
-      !prev || ['action', 'scene_heading', 'transition', 'shot', 'dialogue', 'parenthetical'].includes(prev.type);
-
-    if (prevAllowsCharacter && s.length <= 14 && !/[。！？，、；：”’]/.test(s) && next && !/^[（(]/.test(next)) {
-      // 短行 + 下一行有内容 → 视作人物
-      flushAction();
-      out.push(newElement('character', escapeLine(s)));
-      continue;
-    }
-    if (prev && (prev.type === 'character' || prev.type === 'parenthetical' || (prev.type === 'dialogue' && out[out.length - 2]?.type === 'character'))) {
-      const last = out[out.length - 1];
-      if (last.type === 'dialogue') {
-        last.text += `<br>${escapeLine(s)}`;
-      } else {
-        out.push(newElement('dialogue', escapeLine(s)));
-      }
-      continue;
-    }
-    pendingAction.push(escapeLine(s));
-  }
-  flushAction();
-  return out.length ? out : [newElement('action', '')];
-}
-
-function escapeLine(s: string): string {
-  // Imports are literal text; only the importer itself may add markup such as BR.
-  return escapeHtml(s);
+  return draftFromText(text).elements;
 }
 
 /* ------------------------------ 导出 ------------------------------ */
@@ -130,9 +55,18 @@ export function toMarkdown(p: ScriptProject): string {
   let sceneNo = 0;
   let pendingChar = '';
   let pendingParen = '';
+  // 人物名和提示写在同一行。对白中间插了提示、或者连着几段对白时，后面几段没有新的人物名，
+  // 不写一对空的星号；人物、提示后面没有对白，也照样写出来，不能丢。
+  const writeCue = () => {
+    const cue = [pendingChar && `**${pendingChar}**`, pendingParen].filter(Boolean).join(' ');
+    pendingChar = '';
+    pendingParen = '';
+    if (cue) out.push(cue, '');
+  };
   p.elements.forEach((el) => {
     if (el.type === 'note') return;
     const text = plain(el.text).trim();
+    if (el.type !== 'parenthetical' || pendingParen) writeCue();
     switch (el.type) {
       case 'act':
         out.push(`## ${text}`);
@@ -155,12 +89,8 @@ export function toMarkdown(p: ScriptProject): string {
         pendingParen = text;
         break;
       case 'dialogue':
-        out.push(`**${pendingChar}**${pendingParen ? ` ${pendingParen}` : ''}`);
-        out.push('');
         out.push(text.replace(/\n/g, '\n\n'));
         out.push('');
-        pendingChar = '';
-        pendingParen = '';
         break;
       case 'transition':
         out.push(`*${text}*`);
@@ -174,6 +104,7 @@ export function toMarkdown(p: ScriptProject): string {
         break;
     }
   });
+  writeCue();
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 

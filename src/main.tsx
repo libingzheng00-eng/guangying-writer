@@ -9,6 +9,7 @@ import './styles/progress-bands.css';
 import './styles/board-polish.css';
 import './styles/writing-controls.css';
 import './styles/find.css';
+import './styles/motion.css';
 
 const root = document.getElementById('root');
 if (root) {

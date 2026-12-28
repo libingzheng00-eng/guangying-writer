@@ -23,6 +23,8 @@
 | alpha.18.22 | 已合并 main，GitHub 预发布 | 拍摄稿场号 / 页码锁定、备选台词（`model/locks.ts`、`model/altDialogue.ts`、`store/slices/production.ts`） |
 | alpha.18.23 | 已合并 main，GitHub 预发布 | 双语对照视图、显示译文 / 对照版 PDF、翻译技能 `skills/guangying-translate`；启动页标题区；长剧本输入与撤销内存优化（`store/structural.ts`、`model/textCache.ts`） |
 | alpha.18.24 | 已合并 main，GitHub 预发布 | .zhsp 文档图标与文件类型登记、访达双击打开（`main.js` 的 `open-file` / `finder:*`，`assets/zhsp-document*`） |
+| 未定版本号 | 分支 `fix/import-newfile-recovery-20261227`，未合并 | Word / GBK 旧稿导入与粘贴分段（`src/io/draftText.ts`、`wordText.ts`、`electron/draftFile.js`）；新建后直接可写；恢复点写进硬盘后才显示时间，连续打字最长约 10 秒存一次（`src/app/recoverySession.ts`、`electron/recoveryFile.js`）；依赖升到没有安全公告的版本（Electron 44.13.3、parse5 8.1.1、Vite 6.4.6，见 `docs/features/SECURITY_UPGRADE.md`），Mac 的 CI 改用 `macos-15` |
+| 未定版本号 | 分支 `perf/smooth-20261227`（从上一条分支开出），未合并 | 长剧本不停顿：分页按段落量、打字只碰改到的段落、双语和预览分批出现、改稿工作台和两种 PDF 不卡界面（`PaginationProvider.tsx`、`store/structural.ts`、`io/frozenSnapshot.ts`）；动效层（`styles/motion.css`、`utils/motion.ts`、`utils/glide.ts`、`src/hooks/`）；放大、改版式时守住正在看的那一行，回车和换页签不再跳（`ReadingPlace.tsx`、`ProgressBar.tsx`）；顶栏各宽度放得下。为什么这样写见 MAINTENANCE 的“流畅度”“不自己挪位置”“动效层”“PDF 冻结快照” |
 
 ## alpha.18.17 本分支做了什么
 
@@ -41,7 +43,7 @@
 ## 验证
 
 ```bash
-npm run typecheck && npm run build && npm run test:core   # 62 套，默认并行，约 25 秒
+npm run typecheck && npm run build && npm run test:core   # 70 套，默认并行，约 35 秒
 node scripts/character-lines-native.cjs --output <新的绝对路径>   # 需要 python3 + pypdf
 node scripts/review-native.cjs --output <新的绝对路径>
 ```
@@ -51,5 +53,8 @@ PDF 和搜索的原生验收通过隐藏 QA 外壳运行，方法见 docs/MAINTE
 ## 已知待办
 
 - 真实输入法、物理鼠标拖放、Windows 实机验收。
+- Word / GBK 导入、粘贴分段和恢复点的硬盘副本只在 Linux 上的真实 Electron 里验收过，Mac 和 Windows 尚未实机验收。
+- 长剧本的停顿和动画只在 Linux 上的真实 Electron 里量过、看过，Mac 和 Windows 的手感、真实中文输入法尚未验收。
+- 旧版 .doc、.wps 不能直接读，软件会提示另存为 .docx。
 - Mac 尚未做 Developer ID 签名和公证；Windows 尚未做代码签名。
 - `store.ts`（约 1,450 行）和 `Editor.tsx`（约 1,100 行）体量较大，后续可以按功能拆分。

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { usePagination } from '../hooks/PaginationProvider';
-import { EditableBlock } from './ScriptBlock';
+import { EditableBlock, shownTranslationOf } from './ScriptBlock';
 import { ProgressBar } from './ProgressBar';
+import { ReadingPlace } from './ReadingPlace';
 import { WritingMaterialCards } from './writing/WritingMaterials';
 import { WritingContextMenu } from './writing/WritingContextMenu';
 import { AltDialogueBar } from './writing/AltDialogueBar';
@@ -10,18 +11,22 @@ import { imageTitle, pickImageFile, readImageFile } from '../utils/imageFiles';
 import { TitlePageCard } from './writing/TitlePageCard';
 import { useImageDrop } from './writing/useImageDrop';
 import { useProgressCollapsed } from './writing/useProgressCollapsed';
+import { useIndentMotion } from '../hooks/useIndentMotion';
 import { SmartTypeMenu } from './writing/SmartTypeMenu';
 import { caretOffset, splitHtml, domLength, domText, makeTextRange, setCaret, offsetOf } from '../utils/dom';
 import { applySmartDoubleQuotes } from '../utils/smartQuotes';
 import { isBlank, plain, stripSceneNumber, escapeHtml } from '../utils/text';
 import { readWritingSelection } from '../utils/writingSelection';
 import { WRITING_CLIPBOARD_MIME, encodeWritingClipboard, decodeWritingClipboard, replaceClipboardRange, type ClipboardFocus } from '../utils/writingClipboard';
+import { scriptDraftFrom } from '../io/draftText';
+import { pasteScriptDraft } from '../app/pasteDraft';
 import { nextTypeOnEnter, nextTypeOnTab, groupDual, recognizeType, deriveWritingElements, CONTD_SUFFIX } from '../model/flow';
 import { deriveScenes } from '../model/project';
 import { fontStackOf } from '../model/elements';
 import { createSmartTypeCatalogReader, getSmartTypeSuggestions, type SmartTypeCatalog, type SmartTypeSuggestion } from '../model/smarttype';
 import { searchText } from '../model/search';
 import type { ScriptElement, ElementType } from '../model/types';
+import type { FocusRequest } from '../store/types';
 import { safeEmbeddedImageSource } from '../utils/displayValues';
 
 
@@ -53,6 +58,9 @@ function writableRange(ids: readonly string[]): boolean {
 
 const RANGE_RESELECT_MESSAGE = '当前选区与正文顺序不一致，请分栏选择或使用“多选段落”。';
 const NO_MATERIALS: never[] = [];
+const WRITING_LINES = ['.script-flow [data-id]'];
+/** 滚动位置按 100% 的大小记下。缩放不随工程保存：放大着写，重开后回到 100%，也要停在同一段。 */
+const plainScrollTop = (host: HTMLElement) => host.scrollTop / useStore.getState().zoom;
 
 export function Editor() {
   const project = useStore((s) => s.project);
@@ -73,6 +81,9 @@ export function Editor() {
   const pdfExportMode = useStore((s) => s.pdfExportMode);
   const version = useStore((s) => s.version);
   const documentEpoch = useStore((s) => s.documentEpoch);
+  // 聚焦请求和「显示译文」只在这里订阅一次，再传给对应的段落。
+  const focus = useStore((s) => s.focus);
+  const shownTranslation = useStore((s) => s.shownTranslation);
   const { lineHeightPx, contentWidthPx, readyKey } = usePagination();
 
   const refs = useRef(new Map<string, HTMLDivElement>());
@@ -106,8 +117,9 @@ export function Editor() {
   // 写作页素材卡（声音 / 图片）的显示开关，只是本次的界面状态；创作版 PDF 仍会带上全部卡片。
   const [showCards, setShowCards] = useState(true);
   const [materialMenu, setMaterialMenu] = useState<{ clientX: number; clientY: number } | null>(null);
-  const [progressCollapsed, toggleProgress] = useProgressCollapsed();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [progressCollapsed, toggleProgress] = useProgressCollapsed(scrollRef);
+  useIndentMotion(scrollRef, (id) => refs.current.get(id));
   const contentRef = useRef<HTMLDivElement>(null);
   // One restoration per mount/document. Paging updates from later typing must
   // never reapply an old bookmark or move focus away from the user's controls.
@@ -138,7 +150,7 @@ export function Editor() {
             captured = { id: node.dataset.id, sceneId, epoch: documentEpoch };
             capturedSceneRef.current = captured;
           }
-          state.updateWritingContext({ activeId: node.dataset.id, sceneId: captured.sceneId, caret, writeScrollTop: host.scrollTop }, documentEpoch);
+          state.updateWritingContext({ activeId: node.dataset.id, sceneId: captured.sceneId, caret, writeScrollTop: plainScrollTop(host) }, documentEpoch);
         }
       }
     };
@@ -161,11 +173,11 @@ export function Editor() {
       const host = scrollRef.current;
       if (pending !== restoreRef.current || pending.cancelled || state.documentEpoch !== pending.epoch || state.pdfExportMode || state.view !== 'write' || !host) return;
       pending.done = true;
-      if (state.focus || host.closest('[inert], [hidden]') || document.querySelector('[aria-modal="true"], .find-panel')) return;
+      if (state.focus || host.closest('[inert], [hidden]') || document.querySelector('[aria-modal="true"], .find-panel:not(.leaving-copy)')) return;
       const context = pending.context;
       if (!context) return;
       const node = context.activeId ? refs.current.get(context.activeId) : undefined;
-      if (context.writeScrollTop !== undefined) host.scrollTop = context.writeScrollTop;
+      if (context.writeScrollTop !== undefined) host.scrollTop = context.writeScrollTop * state.zoom;
       if (node && typeof context.caret === 'number') {
         // Keep toolbar/modal/find focus. A home card that opened this document
         // has already unmounted, so a normal reopen has body focus here.
@@ -703,7 +715,7 @@ export function Editor() {
   );
 
   const handlePaste = useCallback(
-    (_el: ScriptElement, e: React.ClipboardEvent<HTMLDivElement>) => {
+    (el: ScriptElement, e: React.ClipboardEvent<HTMLDivElement>) => {
       intentInputRef.current = null;
       // Paste ends direct-typing recognition even when it replaces a prefix
       // with identical text; later typing must not revive that old session.
@@ -731,10 +743,16 @@ export function Editor() {
       if (!text) return;
       // Clipboard text is literal: `<...>` must not be stripped as HTML.
       // One store transaction, not native DOM undo plus a second input transaction.
-      const value = text.replace(/\r\n?/g, '\n');
-      const id = useStore.getState().replaceWritingRange(selected.ids, selected.before, selected.after, escapeHtml(value).replace(/\n/g, '<br>'));
-      setSuggest(null);
-      if (id) requestFocus(id, selected.start + value.length);
+      const pasteLiteral = () => {
+        const value = text.replace(/\r\n?/g, '\n');
+        const id = useStore.getState().replaceWritingRange(selected.ids, selected.before, selected.after, escapeHtml(value).replace(/\n/g, '<br>'));
+        setSuggest(null);
+        if (id) requestFocus(id, selected.start + value.length);
+      };
+      // 多行文字像剧本时先问作者要不要分段；平时的粘贴、贴进备忘都照旧按字面处理。
+      const draft = el.type === 'note' ? null : scriptDraftFrom(text);
+      if (!draft) { pasteLiteral(); return; }
+      void pasteScriptDraft(draft, selected, pasteLiteral).then(() => setSuggest(null));
     },
     [selectMode, requestFocus, notify],
   );
@@ -838,7 +856,8 @@ export function Editor() {
   const handlerCache = useRef(new Map<string, ReturnType<typeof createBlockHandlers>>());
   const rowCache = useRef(new Map<string, {
     el: ScriptElement; settings: typeof project.settings; half: boolean; selected: boolean; selectMode: boolean; position: number;
-    revColor?: string; contdSuffix?: string; numbered: boolean; left?: string; right?: string; node: React.ReactElement;
+    revColor?: string; contdSuffix?: string; numbered: boolean; left?: string; right?: string;
+    focus: FocusRequest | null; translation?: string; node: React.ReactElement;
   }>());
   const blockHandlers = (id: string) => {
     let handlers = handlerCache.current.get(id);
@@ -955,7 +974,7 @@ export function Editor() {
     <div className="editor" ref={scrollRef} onScroll={(event) => {
       const state = useStore.getState();
       const pending = restoreRef.current;
-      if (state.view === 'write' && (pending.done || pending.cancelled)) state.updateWritingContext({ writeScrollTop: event.currentTarget.scrollTop }, documentEpoch);
+      if (state.view === 'write' && (pending.done || pending.cancelled)) state.updateWritingContext({ writeScrollTop: plainScrollTop(event.currentTarget) }, documentEpoch);
     }} onCopy={(e) => handleClipboard(e, false)} onCut={(e) => handleClipboard(e, true)} onKeyDownCapture={(e) => {
       if (!selectMode || (e.target as HTMLElement).closest('input:not([type="checkbox"]), textarea')) return;
       if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -964,6 +983,8 @@ export function Editor() {
         e.preventDefault(); e.stopPropagation(); setWritingSelectedIds(project.elements.map((el) => el.id));
       } else if (e.key === 'Escape') { setWritingSelectionMode(false); }
     }}>
+      <ReadingPlace host={scrollRef} lines={WRITING_LINES} sheets=".editor__scroll" prefer=".script-flow .is-selected"
+        zoom={zoom} layout={[settings, contentWidthPx, shownTranslation, project.titlePage.show]} epoch={documentEpoch} />
       {progressCollapsed ? <div className="write-progress-collapsed">
         <button type="button" className="write-progress-collapsed__reveal" title="展开进度栏" aria-label="展开进度栏" onClick={() => toggleProgress(false)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -986,7 +1007,7 @@ export function Editor() {
         <WritingMaterialCards cards={writingMaterials} onUpdate={updateBeat} onMove={moveBeat} onDelete={deleteBeat} />
         {activeAltElement ? <AltDialogueBar el={activeAltElement} scrollRef={scrollRef} /> : null}
         {settings.indent && project.titlePage.show ? <TitlePageCard /> : null}
-        <div className="script-flow" ref={contentRef} style={columnStyle}>
+        <div className="script-flow" ref={contentRef} style={columnStyle} data-selecting={selectMode || undefined}>
           {/* 写作页不画分页线（见 app.css「分页也不在稿纸中留虚线」），所以这里不再为每段生成隐藏的分页节点。 */}
           {items.map((item) => Array.isArray(item) ? (
             <div key={item[0].id} className="sc-dual-row">
@@ -1012,18 +1033,22 @@ export function Editor() {
   function renderBlock(el: ScriptElement, half: boolean) {
     const isScene = el.type === 'scene_heading';
     const contdSuffix = settings.contdCharacter !== false && writingDerivation.contdCharacters.has(el) ? CONTD_SUFFIX : undefined;
-    const selected = selectMode ? writingIdSet.has(el.id) : activeId === el.id;
+    // 当前段落的底色是给写作时看的，导出创作版时不印进去。
+    const selected = !pdfExportMode && (selectMode ? writingIdSet.has(el.id) : activeId === el.id);
     const revColor = settings.revisionMode && el.rev ? revMap[el.rev] : undefined;
     const numbered = isScene && settings.autoNumberScenes;
     const left = numbered && showSceneNumber('left') ? sceneNo[el.id] : undefined;
     const right = numbered && showSceneNumber('right') ? sceneNo[el.id] : undefined;
     const position = selectMode ? (elementIndex.get(el.id) ?? 0) + 1 : 0;
+    const blockFocus = focus && focus.id === el.id ? focus : null;
+    const translation = shownTranslationOf(el, shownTranslation);
     // 段落和它的显示参数都没变时，直接复用上一次的 React 元素：React 遇到同一个元素会整段跳过，
     // 打字时几千段里只有正在写的那一段需要处理。
     const cached = rowCache.current.get(el.id);
     if (cached && cached.el === el && cached.settings === settings && cached.half === half && cached.selected === selected &&
         cached.selectMode === selectMode && cached.position === position && cached.revColor === revColor &&
-        cached.contdSuffix === contdSuffix && cached.numbered === numbered && cached.left === left && cached.right === right) {
+        cached.contdSuffix === contdSuffix && cached.numbered === numbered && cached.left === left && cached.right === right &&
+        cached.focus === blockFocus && cached.translation === translation) {
       return cached.node;
     }
     const handlers = blockHandlers(el.id);
@@ -1032,7 +1057,6 @@ export function Editor() {
       {selectMode && <input type="checkbox" aria-label={`选择第 ${position} 段`} checked={selected} onChange={() => {}} onClick={handlers.onSelectToggle} />}
       <EditableBlock
         key={el.id}
-        readOnly={selectMode}
         el={el}
         settings={settings}
         half={half}
@@ -1040,6 +1064,8 @@ export function Editor() {
         revColor={revColor}
         sceneNumber={numbered ? { left, right } : undefined}
         contdSuffix={contdSuffix}
+        focus={blockFocus}
+        translation={translation}
         innerRef={handlers.innerRef}
         onInput={handlers.onInput}
         onKeyDown={handlers.onKeyDown}
@@ -1052,7 +1078,7 @@ export function Editor() {
       />
       </div>
     );
-    rowCache.current.set(el.id, { el, settings, half, selected, selectMode, position, revColor, contdSuffix, numbered, left, right, node });
+    rowCache.current.set(el.id, { el, settings, half, selected, selectMode, position, revColor, contdSuffix, numbered, left, right, focus: blockFocus, translation, node });
     return node;
   }
 }

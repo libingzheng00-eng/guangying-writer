@@ -1,6 +1,7 @@
 import { makeTextRange, offsetOf } from '../utils/dom';
 import { useStore } from '../store/store';
 import { ownsNativeHistory, runEditHistory, type HistoryDirection } from '../utils/editHistory';
+import { leaveCopyOf } from '../utils/motion';
 
 export function createModalSession() {
   const initial = useStore.getState();
@@ -85,16 +86,20 @@ export function captureModalReturnFocus() {
   };
 }
 
+/** 收起的场次、收起的下拉里的控件接不住焦点；算进来的话，Tab 会停在它前面，再也走不过去。 */
+function canTakeFocus(node: HTMLElement, dialog: HTMLElement): boolean {
+  if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true });
+  for (let current: HTMLElement | null = node; current && current !== dialog; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
 export function modalTabStops(dialog: HTMLElement): HTMLElement[] {
   return Array.from(dialog.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex], [contenteditable="true"]'))
     .filter(node => node.tabIndex >= 0 && !node.matches(':disabled, [type="hidden"]') && !node.closest('[hidden], [inert]'))
-    .filter(node => {
-      for (let current: HTMLElement | null = node; current && current !== dialog; current = current.parentElement) {
-        const style = window.getComputedStyle(current);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-      }
-      return true;
-    });
+    .filter(node => canTakeFocus(node, dialog));
 }
 
 function revealModalControl(dialog: HTMLElement, target: HTMLElement) {
@@ -167,6 +172,7 @@ export function containModal(dialog: HTMLElement, backdrop: HTMLElement, close: 
   };
   const compositionStart = () => { composing = true; };
   const compositionEnd = () => { composing = false; };
+  const leaveCopy = leaveCopyOf(backdrop);
   const blockedEvents = ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'keydown', 'beforeinput', 'input', 'change', 'cut', 'copy', 'paste', 'drop', 'dragover'];
   // Move focus before hiding its previous ancestor from accessibility APIs.
   document.addEventListener('focusin', focus, true);
@@ -184,6 +190,7 @@ export function containModal(dialog: HTMLElement, backdrop: HTMLElement, close: 
   });
   observer.observe(document.body, { childList: true, subtree: true });
   return () => {
+    leaveCopy();
     observer.disconnect();
     document.removeEventListener('focusin', focus, true);
     blockedEvents.forEach(type => document.removeEventListener(type, blockOutside, true));

@@ -1,12 +1,13 @@
+import { EXPORT_EXCLUDE, FrozenSnapshot } from './frozenSnapshot';
+import type { Rest } from '../utils/rest';
+
 /**
  * 创作版 PDF 红线：冻结写作画布的实际排版，不按 A4 重排，不把卡片挪成文末附页。
- * 用内联的已计算样式保留正文、图片、声音卡的相对坐标，文字仍可搜索/选择。
+ * 用已计算的样式保留正文、图片、声音卡的相对坐标，文字仍可搜索/选择。
  * 超长画布只在场景/段落和卡片之外切页；切页只平移整张画布，绝不重排图文。
  */
 const MAX_PAGE_PX = 18000;
 const PX_TO_MICRONS = 25400 / 96;
-const HIDE_CONTROLS = 'button, .writing-material-card__drag, .writing-select-box, .script-flow__tail, .titlepage-card__hint';
-const EXPORT_EXCLUDE = '[data-export-exclude]';
 
 export interface CreativeRange { top: number; bottom: number }
 export interface CreativeBlock extends CreativeRange { type: string }
@@ -31,17 +32,23 @@ export function creativeKeepRanges(blocks: readonly CreativeBlock[]): CreativeRa
   return ranges;
 }
 
+/** 首尾相接的两段，浏览器量出来可能差不到半个像素；不算切到。 */
+const TOUCHING_PX = 0.5;
+
 /** Only translates cut boundaries; never moves or resizes any source object. */
 export function creativePageCuts(height: number, forbidden: readonly CreativeRange[], maxPage = MAX_PAGE_PX): number[] {
   const cuts = [0];
   while (cuts[cuts.length - 1] + maxPage < height) {
     const start = cuts[cuts.length - 1];
-    let end = start + maxPage;
+    let edge = start + maxPage;
     for (;;) {
-      const overlaps = forbidden.filter(range => range.top < end && range.bottom > end);
+      const overlaps = forbidden.filter(range => range.top < edge && range.bottom - edge > TOUCHING_PX);
       if (!overlaps.length) break;
-      end = Math.floor(Math.min(...overlaps.map(range => range.top)));
+      edge = Math.min(...overlaps.map(range => range.top));
     }
+    // 排版位置大多带小数，取整要留到最后。中途取整，切口就会落进上一场末尾不到一个像素，
+    // 于是一场一场往回退：长剧本要么切得过短，要么整个导不出来。
+    const end = Math.floor(edge);
     if (end <= start) throw new Error('存在超长且无法完整放入一页的图文组合，请缩短该段或调整卡片后导出。');
     cuts.push(end);
   }
@@ -49,132 +56,125 @@ export function creativePageCuts(height: number, forbidden: readonly CreativeRan
   return cuts;
 }
 
-function copyStyle(source: Element, target: HTMLElement, pseudo?: string) {
-  const style = getComputedStyle(source, pseudo);
-  for (const name of Array.from(style)) target.style.setProperty(name, style.getPropertyValue(name));
-  target.style.animation = 'none';
-  target.style.transition = 'none';
-  target.style.caretColor = 'transparent';
-  target.style.setProperty('-webkit-print-color-adjust', 'exact');
-  target.style.setProperty('print-color-adjust', 'exact');
+/** 稿纸和素材卡层，以及它们里面各有一个量好位置的东西：一段、一行场次标题、一组双列、一张卡。 */
+const LAYER = '.script-flow, .writing-material-layer';
+const PIECE = '.sc-el, .sc-scene-row, .sc-dual-row, .writing-material-card';
+/** 阴影和修订色条会画到框外一点，离切口这么近的两张都写。 */
+const PIECE_MARGIN_PX = 240;
+type Piece = string | (CreativeRange & { html: string });
+
+/**
+ * 稿纸外面那圈柔影。打印程序把带模糊的影子整张算成图片，稿纸一张就有一万多像素高：
+ * 五十页的剧本要多等五秒，文件也大一倍。影子只在纸外一圈看得见，所以沿四边各开一个小窗，
+ * 窗里画同一张纸的同一个影子，看上去一样，要算的只剩窄窄四条。
+ */
+function paperShadow({ boxShadow, borderRadius }: CSSStyleDeclaration, box: { left: number; top: number; width: number; height: number }): string {
+  const lengths = (boxShadow || '').split(/,(?![^(]*\))/).map(shadow => (shadow.match(/-?[\d.]+px/g) || []).map(parseFloat));
+  if (boxShadow.includes('inset') || lengths.some(values => values.length !== 4)) return '';
+  const reach = Math.ceil(Math.max(...lengths.map(([x, y, blur, spread]) => Math.max(Math.abs(x), Math.abs(y)) + blur * 1.5 + spread))) + 1;
+  const { left, top, width, height } = box;
+  const windows = [
+    [left - reach, top - reach, reach, height + 2 * reach], [left + width, top - reach, reach, height + 2 * reach],
+    [left, top - reach, width, reach], [left, top + height, width, reach],
+  ];
+  return windows.map(([x, y, w, h]) => `<div style="position:absolute;overflow:hidden;left:${x}px;top:${y}px;width:${w}px;height:${h}px"><div style="position:absolute;left:${left - x}px;top:${top - y}px;width:${width}px;height:${height}px;border-radius:${borderRadius};box-shadow:${boxShadow}"></div></div>`).join('');
 }
 
-/** Freeze safe display nodes only; optional style adjustments preserve the
- * separate A4 print-media contract without changing the live writing canvas. */
-export function snapshotPrintableNode(source: Node, adjustStyle?: (source: HTMLElement, target: HTMLElement) => void): Node | null {
-  if (source.nodeType === Node.TEXT_NODE) return source.cloneNode();
-  if (!(source instanceof HTMLElement)) return null;
-  // Workspace comments/history may contain private draft text: omit the entire
-  // subtree before copying styles, form values or descendants, not just its paint.
-  if (source.matches(EXPORT_EXCLUDE)) return null;
-  if (source.matches('script, style, iframe, object, embed, link, meta')) return null;
-  const formText = source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement;
-  const target = document.createElement(formText ? 'div' : source.tagName.toLowerCase());
-  // 不复制事件、链接、contenteditable 等活动属性，也不复制工程外的网络地址。
-  if (source.dataset.id) target.dataset.id = source.dataset.id;
-  if (source.dataset.type) target.dataset.type = source.dataset.type;
-  if (source.className) target.className = source.className;
-  copyStyle(source, target);
-  adjustStyle?.(source, target);
-  if (source.matches(HIDE_CONTROLS) || (source instanceof HTMLInputElement && source.type === 'checkbox')) {
-    target.style.visibility = 'hidden';
-  }
-  if (formText) {
-    const rect = source.getBoundingClientRect();
-    target.style.width = `${rect.width}px`;
-    target.style.height = `${rect.height}px`;
-    target.style.boxSizing = 'border-box';
-    target.style.flex = 'none';
-    target.style.overflow = 'hidden';
-    const text = document.createElement('div');
-    text.textContent = source.value;
-    text.style.whiteSpace = source instanceof HTMLTextAreaElement ? 'pre-wrap' : 'pre';
-    text.style.transform = `translate(${-source.scrollLeft}px, ${-source.scrollTop}px)`;
-    target.appendChild(text);
-  } else if (source instanceof HTMLImageElement) {
-    const image = target as HTMLImageElement;
-    image.alt = source.alt;
-    // 工程图片是内嵌 data URL。写作图卡不存在外网抓图行为。
-    // 无 MIME 的有效 PNG 经 FileReader 得到 data:application/octet-stream；
-    // 以实际解码成功为准，不能把软件里看得见的这类图片从 PDF 静默删掉。
-    if (source.src.startsWith('data:') && source.naturalWidth > 0) image.src = source.src;
-  } else {
-    for (const child of Array.from(source.childNodes)) {
-      const copied = snapshotPrintableNode(child, adjustStyle);
-      if (copied) target.appendChild(copied);
-    }
-    // CONT'D 是伪元素，只冻结其显示文字，不能写回工程正文。
-    if (source.dataset.contd) {
-      const suffix = document.createElement('span');
-      copyStyle(source, suffix, '::after');
-      suffix.textContent = source.dataset.contd;
-      target.appendChild(suffix);
-    }
-  }
-  return target;
-}
-
-export function buildCreativePdf(canvas: HTMLElement) {
+export async function buildCreativePdf(canvas: HTMLElement, rest?: Rest) {
   const origin = canvas.getBoundingClientRect();
-  const printable = (selector: string) => Array.from(canvas.querySelectorAll<HTMLElement>(selector)).filter(node => !node.closest(EXPORT_EXCLUDE));
-  const content = printable('.script-flow, .titlepage-card, .writing-material-card');
-  const width = Math.ceil(Math.max(origin.width, ...content.map(e => e.getBoundingClientRect().right - origin.left + 16)));
-  const height = Math.ceil(Math.max(200, ...content.map(e => e.getBoundingClientRect().bottom - origin.top + 24)));
-  if (width > MAX_PAGE_PX) throw new Error('画布过宽，请将远离正文的素材卡移近后再导出。');
-  const rangeOf = (e: HTMLElement) => {
-    const b = e.getBoundingClientRect();
-    return { top: b.top - origin.top, bottom: b.bottom - origin.top };
+  const privateParts = canvas.querySelector(EXPORT_EXCLUDE) !== null;
+  const printable = (selector: string, within: HTMLElement = canvas) => Array.from(within.querySelectorAll<HTMLElement>(selector))
+    .filter(node => !privateParts || !node.closest(EXPORT_EXCLUDE));
+  // 位置一次量完：后面分段抄写时，滚动或拖动不会让前后对不上。
+  const measured = new Map<HTMLElement, DOMRect>();
+  const rectOf = (node: HTMLElement) => {
+    let rect = measured.get(node);
+    if (!rect) measured.set(node, rect = node.getBoundingClientRect());
+    return rect;
   };
-  const forbidden = printable('.sc-el, .writing-material-card, .titlepage-card').map(rangeOf);
-  const blocks = printable('.script-flow .sc-el');
-  const dualRows = printable('.script-flow .sc-dual-row');
+  printable(`${LAYER}, ${PIECE}, .titlepage-card`).forEach(rectOf);
+  const rangeOf = (node: HTMLElement): CreativeRange => {
+    const rect = rectOf(node);
+    return { top: rect.top - origin.top, bottom: rect.bottom - origin.top };
+  };
+  const content = printable('.script-flow, .titlepage-card, .writing-material-card');
+  const width = Math.ceil(Math.max(origin.width, ...content.map(node => rectOf(node).right - origin.left + 16)));
+  const height = Math.ceil(Math.max(200, ...content.map(node => rangeOf(node).bottom + 24)));
+  if (width > MAX_PAGE_PX) throw new Error('画布过宽，请将远离正文的素材卡移近后再导出。');
+  // 切口最后向下取整。文字末尾是空白，差这不到一个像素没有关系；卡片有边框，要整张留在同一页，不给误差。
+  const forbidden = [...printable('.sc-el').map(rangeOf), ...printable('.writing-material-card, .titlepage-card').map(node => {
+    const { top, bottom } = rangeOf(node);
+    return { top, bottom: Math.ceil(bottom) + TOUCHING_PX };
+  })];
+  const unitOf = (node: HTMLElement): CreativeBlock => ({ ...rangeOf(node), type: node.dataset.type || 'action' });
   // A heading keeps the opening speaking unit of both columns, not an entire
   // arbitrarily tall dual row. Each column then has independent cue boundaries.
-  const bodyBlocks = blocks.filter(node => !node.closest('.sc-dual-row'));
-  const columnUnits = new Map<HTMLElement, CreativeBlock[]>();
-  for (const column of printable('.script-flow .sc-dual-col')) {
-    const units = blocks.filter(node => node.closest('.sc-dual-col') === column)
-      .map(node => ({ ...rangeOf(node), type: node.dataset.type || 'action' }));
-    columnUnits.set(column, units);
-    forbidden.push(...creativeKeepRanges(units));
+  const bodyUnits = printable('.script-flow .sc-el').filter(node => !node.closest('.sc-dual-row')).map(unitOf);
+  for (const row of printable('.script-flow .sc-dual-row')) {
+    const { top } = rangeOf(row);
+    let bottom = top;
+    for (const column of printable('.sc-dual-col', row)) {
+      const units = printable('.sc-el', column).map(unitOf);
+      if (!units.length) continue;
+      const kept = creativeKeepRanges(units);
+      forbidden.push(...kept);
+      bottom = Math.max(bottom, kept.find(range => range.top === units[0].top)?.bottom ?? units[0].bottom);
+    }
+    bodyUnits.push({ top, bottom, type: 'dual' });
   }
-  const bodyUnits: CreativeBlock[] = [...bodyBlocks.map(node => ({ ...rangeOf(node), type: node.dataset.type || 'action' })),
-    ...dualRows.map(node => {
-      const range = rangeOf(node);
-      let bottom = range.top;
-      for (const column of Array.from(node.querySelectorAll<HTMLElement>('.sc-dual-col'))) {
-        const units = columnUnits.get(column) || [];
-        if (units.length) bottom = Math.max(bottom, creativeKeepRanges(units).find(unit => unit.top === units[0].top)?.bottom ?? units[0].bottom);
-      }
-      return { top: range.top, bottom: Math.max(range.top, bottom), type: 'dual' };
-    })].sort((a, b) => a.top - b.top);
+  bodyUnits.sort((a, b) => a.top - b.top);
   forbidden.push(...creativeKeepRanges(bodyUnits));
-  const headings = printable('.sc-el[data-type="scene_heading"]').map(e => e.getBoundingClientRect().top - origin.top);
+  const headings = printable('.sc-el[data-type="scene_heading"]').map(node => rangeOf(node).top);
   // 优先把完整场景和旁边的卡片放在同一张数字长页上。
   for (let i = 0; i < headings.length; i++) {
     const bottom = headings[i + 1] ?? height - 24;
     if (bottom - headings[i] < MAX_PAGE_PX) forbidden.push({ top: headings[i], bottom });
   }
   const cuts = creativePageCuts(height, forbidden);
-  const clone = snapshotPrintableNode(canvas) as HTMLElement;
-  Object.assign(clone.style, { position: 'absolute', left: '0px', top: '0px', width: `${width}px`, height: `${height}px`, minHeight: '0', margin: '0', boxSizing: 'border-box', overflow: 'hidden' });
+
+  const snapshot = new FrozenSnapshot(canvas);
+  const sheetBox = snapshot.box(canvas, snapshot.outside)!;
+  const written: Piece[] = [];
+  for (const child of Array.from(canvas.childNodes)) {
+    const layer = child instanceof HTMLElement && child.matches(LAYER) ? child : null;
+    const box = layer && snapshot.box(layer, sheetBox.look);
+    if (!layer || !box) {
+      written.push(snapshot.html(child, sheetBox.look));
+      continue;
+    }
+    // 每一段按量好的位置直接放，不靠前面几千段的高度一段段累加：长稿子越往后也不会越偏，切口两边都对得上。
+    // 切成几张长页时，只写进看得见它的那几张。
+    const rect = rectOf(layer);
+    const style = getComputedStyle(layer);
+    const left = rect.left + (parseFloat(style.borderLeftWidth) || 0), top = rect.top + (parseFloat(style.borderTopWidth) || 0);
+    const shadow = paperShadow(style, { left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height });
+    written.push(shadow, box.open([style.position === 'static' && 'position:relative', shadow && 'box-shadow:none'].filter(Boolean).join(';')));
+    for (const node of printable(PIECE, layer)) {
+      const piece = node.parentElement!.closest(PIECE) ? null : snapshot.box(node, box.look);
+      if (!piece) continue;
+      const place = `position:absolute;left:${rectOf(node).left - left}px;top:${rectOf(node).top - top}px;right:auto;bottom:auto;margin:0`;
+      written.push({ ...rangeOf(node), html: piece.open(place) + piece.inner() + piece.close });
+      await rest?.();
+    }
+    written.push(box.close);
+  }
   // 写作画布背景来自外层，需一并冻结，避免深色文字/图片卡在导出中失去原背景。
   const background = document.querySelector('.write-bg');
-  if (background) {
-    clone.style.backgroundImage = getComputedStyle(background).backgroundImage;
-    clone.style.backgroundColor = getComputedStyle(document.querySelector('.app-shell')!).backgroundColor;
-  }
+  const backdrop = background ? `;background-image:${getComputedStyle(background).backgroundImage};background-color:${getComputedStyle(document.querySelector('.app-shell')!).backgroundColor}` : '';
+
   const rules: string[] = [];
   const sheets: string[] = [];
   for (let i = 0; i < cuts.length - 1; i++) {
     const h = cuts[i + 1] - cuts[i];
+    const body = written.map(piece => typeof piece === 'string' ? piece
+      : piece.bottom > cuts[i] - PIECE_MARGIN_PX && piece.top < cuts[i + 1] + PIECE_MARGIN_PX ? piece.html : '').join('');
     rules.push(`@page sheet${i} { size: ${width}px ${h}px; margin: 0; }`);
-    clone.style.top = `${-cuts[i]}px`;
-    sheets.push(`<section class="export-sheet" style="page:sheet${i};position:relative;width:${width}px;height:${h}px;overflow:hidden;break-after:${i === cuts.length - 2 ? 'auto' : 'page'}">${clone.outerHTML}</section>`);
+    sheets.push(`<section class="export-sheet" style="page:sheet${i};position:relative;width:${width}px;height:${h}px;overflow:hidden;break-after:${i === cuts.length - 2 ? 'auto' : 'page'}">${
+      sheetBox.open(`position:absolute;left:0px;top:${-cuts[i]}px;width:${width}px;height:${height}px;min-height:0;margin:0;box-sizing:border-box;overflow:hidden${backdrop}`)}${body}${sheetBox.close}</section>`);
   }
   return {
     mode: 'creative' as const,
     pageSize: { width: Math.ceil(width * PX_TO_MICRONS), height: Math.ceil((cuts[1] - cuts[0]) * PX_TO_MICRONS) },
-    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>html,body{margin:0;padding:0;}*{ -webkit-print-color-adjust:exact;print-color-adjust:exact;} ${rules.join('\n')}</style></head><body>${sheets.join('\n')}</body></html>`,
+    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><style>html,body{margin:0;padding:0;}*{ -webkit-print-color-adjust:exact;print-color-adjust:exact;} ${rules.join('\n')}\n${snapshot.css}</style></head><body>${sheets.join('\n')}</body></html>`,
   };
 }

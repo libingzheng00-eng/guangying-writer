@@ -294,6 +294,23 @@ const check = (label, actual, expected = true) => { assert.deepEqual(actual, exp
   const beforeVersion = snapshot();
   await input(field('新版本名称'), '合成版本一'); await click(button('保存当前版本'));
   check('version creation uses actual store once without altering prose', [state().project.revisionWorkspace.versions.length, state().past.length, state().project.elements === beforeVersion.project.elements], [1, beforeVersion.past.length + 1, true]);
+  const cards = () => [...modal().querySelectorAll('details.revision-workspace__card')];
+  check('unchanged scenes stay collapsed and unrendered', cards().map(card => [card.open, card.querySelectorAll('input[type="checkbox"]').length]), [[false, 0], [false, 0]]);
+  await click(cards()[0].querySelector('summary'));
+  check('expanding a scene renders its old paragraphs', cards().map(card => card.querySelectorAll('input[type="checkbox"]').length), [4, 0]);
+  await click(button('勾选此场旧段', cards()[0]));
+  check('whole-scene pick selects every old paragraph once', [button('取回所选 4 段').disabled, [...cards()[0].querySelectorAll('input')].every(box => box.checked)], [false, true]);
+  await click(cards()[0].querySelectorAll('input')[1]);
+  check('one paragraph can be left out again', !!button('取回所选 3 段'));
+  // Chromium skips the contents of a collapsed <details>; focus() there is a no-op, so Tab must step over them.
+  await act(async () => { cards()[0].open = false; });
+  w.HTMLElement.prototype.checkVisibility = function () { const box = this.closest('details'); return !box || box.open || this.closest('summary') !== null; };
+  const summaries = cards().map(card => card.querySelector('summary'));
+  await act(async () => summaries[0].focus()); await key(summaries[0], 'Tab');
+  check('Tab steps over the controls of a collapsed scene', document.activeElement, summaries[1]);
+  await key(summaries[1], 'Tab', { shiftKey: true });
+  check('ShiftTab steps back over them too', document.activeElement, summaries[0]);
+  delete w.HTMLElement.prototype.checkVisibility;
   const version = state().project.revisionWorkspace.versions[0]; await close();
   await act(async () => state().setText('review-a', '当前修改后的合成正文'));
   await select('review-a', 3, 3);

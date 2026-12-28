@@ -204,8 +204,12 @@
     left: 16px;
     max-width: calc(100% - 32px);
     margin: 0;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
     color: var(--muted);
-    font-size: 10px;
+    font-size: 11px;
     line-height: 1.5;
     pointer-events: none;
   }
