@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useMemo, useRef } from 'react';
 import { useStore } from '../store/store';
 import type { ScriptProject, ScriptSettings } from '../model/types';
 import { usePagination, type Placed, type PageInfo } from '../hooks/PaginationProvider';
@@ -6,6 +6,7 @@ import { useGradualCount } from '../hooks/useGradualCount';
 import { plainPageNumber } from '../model/locks';
 import { TRANSLATION_LANGUAGES, type TranslationLanguage } from '../model/translation';
 import { StaticBlock } from './ScriptBlock';
+import { ReadingPlace } from './ReadingPlace';
 import { fontStackOf } from '../model/elements';
 import { PAPER_MM } from '../model/stats';
 import { deriveScenes } from '../model/project';
@@ -14,6 +15,9 @@ import { safeDisplayColor } from '../utils/displayValues';
 
 const PX_PER_MM = 96 / 25.4;
 
+/** 先认出正在看哪一页，再认出页里的哪一段。 */
+const PAGE_THEN_LINE = ['.preview__page', '[data-id]'];
+
 export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' | 'print') => void }) {
   const shownTranslation = useStore((s) => s.shownTranslation);
   const project = useStore((s) => s.project);
@@ -21,6 +25,7 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
   const zoom = useStore((s) => s.zoom);
   const setZoom = useStore((s) => s.setZoom);
   const { pages, lineHeightPx, contentWidthPx, readyKey } = usePagination();
+  const scroller = useRef<HTMLDivElement>(null);
 
   const geo = useMemo(() => {
     const paper = PAPER_MM.A4;
@@ -89,7 +94,8 @@ export function PreviewView({ onExportPdf }: { onExportPdf: (mode?: 'creative' |
           导出 A4 纯文本
         </button>
       </div>
-      <div className="preview__scroll" style={{ ['--zoom' as string]: zoom }}>
+      <ReadingPlace host={scroller} lines={PAGE_THEN_LINE} sheets=".preview__page" zoom={zoom} layout={[pages]} epoch={documentEpoch} />
+      <div ref={scroller} className="preview__scroll" style={{ ['--zoom' as string]: zoom }}>
         {pages.slice(0, mounted).map((page, i) => (
           <PageCard
             key={i}

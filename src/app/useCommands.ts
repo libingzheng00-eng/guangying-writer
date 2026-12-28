@@ -282,6 +282,8 @@ export function useCommands(options: { onActivate?: () => void; beforeReplace?: 
       const canvas = ready;
       await waitFor(document.fonts?.ready);
       await waitFor(waitForPrintableAssets());
+      // 刚放大、刚收起进度栏就导出时，稿纸还在半路滑动：先让它一步到位，不把途中的大小和位置抄进文件。
+      canvas.getAnimations?.({ subtree: true }).forEach((motion) => motion.finish());
       const assertSameLayout = () => {
         if (document.querySelector(selector) !== canvas || canvas.dataset.paginationKey !== paginationKey) {
           throw new Error('排版已经改变，请重新导出。');

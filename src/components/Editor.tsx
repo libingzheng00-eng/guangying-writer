@@ -3,6 +3,7 @@ import { useStore } from '../store/store';
 import { usePagination } from '../hooks/PaginationProvider';
 import { EditableBlock, shownTranslationOf } from './ScriptBlock';
 import { ProgressBar } from './ProgressBar';
+import { ReadingPlace } from './ReadingPlace';
 import { WritingMaterialCards } from './writing/WritingMaterials';
 import { WritingContextMenu } from './writing/WritingContextMenu';
 import { AltDialogueBar } from './writing/AltDialogueBar';
@@ -57,6 +58,9 @@ function writableRange(ids: readonly string[]): boolean {
 
 const RANGE_RESELECT_MESSAGE = '当前选区与正文顺序不一致，请分栏选择或使用“多选段落”。';
 const NO_MATERIALS: never[] = [];
+const WRITING_LINES = ['.script-flow [data-id]'];
+/** 滚动位置按 100% 的大小记下。缩放不随工程保存：放大着写，重开后回到 100%，也要停在同一段。 */
+const plainScrollTop = (host: HTMLElement) => host.scrollTop / useStore.getState().zoom;
 
 export function Editor() {
   const project = useStore((s) => s.project);
@@ -146,7 +150,7 @@ export function Editor() {
             captured = { id: node.dataset.id, sceneId, epoch: documentEpoch };
             capturedSceneRef.current = captured;
           }
-          state.updateWritingContext({ activeId: node.dataset.id, sceneId: captured.sceneId, caret, writeScrollTop: host.scrollTop }, documentEpoch);
+          state.updateWritingContext({ activeId: node.dataset.id, sceneId: captured.sceneId, caret, writeScrollTop: plainScrollTop(host) }, documentEpoch);
         }
       }
     };
@@ -173,7 +177,7 @@ export function Editor() {
       const context = pending.context;
       if (!context) return;
       const node = context.activeId ? refs.current.get(context.activeId) : undefined;
-      if (context.writeScrollTop !== undefined) host.scrollTop = context.writeScrollTop;
+      if (context.writeScrollTop !== undefined) host.scrollTop = context.writeScrollTop * state.zoom;
       if (node && typeof context.caret === 'number') {
         // Keep toolbar/modal/find focus. A home card that opened this document
         // has already unmounted, so a normal reopen has body focus here.
@@ -970,7 +974,7 @@ export function Editor() {
     <div className="editor" ref={scrollRef} onScroll={(event) => {
       const state = useStore.getState();
       const pending = restoreRef.current;
-      if (state.view === 'write' && (pending.done || pending.cancelled)) state.updateWritingContext({ writeScrollTop: event.currentTarget.scrollTop }, documentEpoch);
+      if (state.view === 'write' && (pending.done || pending.cancelled)) state.updateWritingContext({ writeScrollTop: plainScrollTop(event.currentTarget) }, documentEpoch);
     }} onCopy={(e) => handleClipboard(e, false)} onCut={(e) => handleClipboard(e, true)} onKeyDownCapture={(e) => {
       if (!selectMode || (e.target as HTMLElement).closest('input:not([type="checkbox"]), textarea')) return;
       if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -979,6 +983,8 @@ export function Editor() {
         e.preventDefault(); e.stopPropagation(); setWritingSelectedIds(project.elements.map((el) => el.id));
       } else if (e.key === 'Escape') { setWritingSelectionMode(false); }
     }}>
+      <ReadingPlace host={scrollRef} lines={WRITING_LINES} sheets=".editor__scroll" prefer=".script-flow .is-selected"
+        zoom={zoom} layout={[settings, contentWidthPx, shownTranslation, project.titlePage.show]} epoch={documentEpoch} />
       {progressCollapsed ? <div className="write-progress-collapsed">
         <button type="button" className="write-progress-collapsed__reveal" title="展开进度栏" aria-label="展开进度栏" onClick={() => toggleProgress(false)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
