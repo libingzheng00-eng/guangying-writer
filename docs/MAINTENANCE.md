@@ -23,7 +23,7 @@ npm run build
 npm run test:core
 ```
 
-`test:core` 依次执行 `scripts/core-regression.cjs` 中列出的 67 套源码专项，任一失败立即停止。它不启动原生 Electron，也不碰系统剪贴板。CI 调用同一个 runner；新增核心测试时只需登记到 runner。
+`test:core` 依次执行 `scripts/core-regression.cjs` 中列出的 70 套源码专项，任一失败立即停止。它不启动原生 Electron，也不碰系统剪贴板。CI 调用同一个 runner；新增核心测试时只需登记到 runner。
 
 快速定位可分别运行：
 
@@ -82,6 +82,8 @@ store：不可变修改 → 历史事务 → project + version + dirty
 | 只读写作派生与候选目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts` | 改变工程格式、重写分页、使用旧缓存吞掉新改名 |
 | 工程格式兼容 | `src/io/zhsp.ts` | 自动迁移用户坐标、吞掉已知字段 |
 | 分页与 A4 投影 | `PaginationProvider.tsx`、`PreviewView.tsx` | 用自由板布局重排剧本 |
+| 结构共享（没改的段落前后是同一个对象） | `src/store/structural.ts` | 改写已经提交的快照、判断业务是否合法 |
+| 动效 | `src/styles/motion.css`（进出、淡入）、`src/utils/motion.ts`（影子、滚动、溶解）、`src/utils/glide.ts`（换位置）、`src/hooks/useReorderMotion.ts` 等 | 参与排版、推迟真正的状态变化、在组件里另写一套时长和曲线 |
 | 原位创作 PDF | `src/io/creativePdf.ts`、`electron/pdf.js` | 把图片挪到文末、巨型 data 页面 URL |
 | 自由板手势、坐标隔离 | `BoardView.tsx`（画布与手势）、`components/board/`（卡片、关系线）、`boardWorkspace.ts` | 偷改写作图片的 x/y |
 | 故事板归幕与排序 | `CardsView.tsx`、`storyboard.ts` | 把“未归幕”当移动正文命令 |
@@ -202,7 +204,31 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 
 `deriveWritingElements` 以不可变元素数组为键，共用索引与 CONT'D 判断；设置开关仍在渲染时应用。SmartType reader 以来源字段和活动元素排除规则比较候选目录，动作/对白改动复用解析结果，来源改名/类型/顺序/删除/撤销须失效。缓存是只读运行时投影，不写进工程或历史，不修改 Tab/补全语义。
 
-此次未重写分页算法、隐藏排版测量或导出等待，不应描述成“所有输入工作都为O(1)”或“已解决所有长稿卡顿”。真实长稿、含大图恢复写入及平台输入法仍需分别量测。
+分页怎么量、长稿为什么不停顿，见下面的“流畅度”。
+
+### 流畅度
+
+量法：合成的 163 页剧本（110 场、约 3400 段），真实 Electron 里记录两帧之间最长隔了多久。数字只在同一台机器上前后比较。改下面这些地方以前先知道它们为什么这样写：
+
+- **只读选区的那一段才读**。段落挂载时逐段读 `window.getSelection()` 会强制排版，几千段就是六秒。聚焦请求和“显示译文”由写作页统一订阅后往下传，段落自己不订阅全局状态。
+- **没改的段落必须是同一个对象**。写作页的行缓存、`EditableBlock` 的 memo、续说判定、分页高度、导出都靠它。`structural.ts` 负责换回原对象；`filter`、`slice` 换上来的新列表也要找回，否则删两段就整部重画、重量，撤销历史还多存一整份。
+- **读到正文才复制正文**。`draftCopyLazily` 让写简介、拖卡片、改设置不碰几千段正文。在这类操作里不要顺手读 `project.elements`。
+- **分页按段落记高度**。改一段只量一段；没量过的分批放进隐藏稿（一批 200 段），量完就撤掉。段落内容、场号、续说、版式、字体、显示的译文、屏幕像素比任一项变了都要重量。全部量完才给 `readyKey`，不能提前。
+- **决定分页的内容都没变时沿用上一次的分页**，页数不闪“排版中”。新增会影响分页的字段时，要加进 `paginationInputs`。
+- **场景列表用 `useSceneList`，回调用 `useStableActions`**。卡片都是 memo 过的，传一个每次新建的对象或函数进去，一百多张会跟着一起重画。
+- **长内容分批出现**：双语 40 段一组，靠近画面才画（`IntersectionObserver`）；预览用 `useGradualCount`；视图和侧栏页签用 `useShownView`、`useDeferredValue` 先亮按钮。改稿工作台收着的场次不画里面。
+- **多选是整片正文一条只读样式**（`.script-flow[data-selecting]`），不要逐段改 `contenteditable`：浏览器每改一个就把整篇样式重算一次。
+
+`smooth-editing-test.cjs` 核对每种按键只碰改到的段落、结果与整份复制相同、分页与重新打开相同；`smooth-ui-test.cjs` 数每次更新实际重画了哪些组件。它们拦得住“又整部重画”，量不出毫秒；改动较大时仍要在真实软件里量。
+
+### 动效层
+
+- 只动透明度、位移和缩放。`motion.css` 里的动画全部写在 `prefers-reduced-motion: no-preference` 里面，脚本里的都先问 `motionAllowed()`。
+- 变化当场完成，动画只是补画：`glideFrom` 先记位置，更新界面，再从旧位置滑到新位置；`leaveCopyOf` 在弹窗、菜单拿掉以后留一张影子淡出。影子用 `cloneNode`，唯独下拉框要补抄所选项；超过 1500 个节点只让外框淡出，读几千个滚动位置会停半秒以上。
+- 换视图只淡入，不位移：位移会带动视图里固定定位的菜单。鼠标刚放下的卡片原地落定，不从老地方再飞一遍。
+- 换日间、夜间用整屏溶解，途中 `data-still` 停掉各控件自己的过渡，否则有的先变有的后变。
+- 导出 PDF 时 `.app-shell[data-exporting]` 停掉一切动画和过渡，快照抄的是最终样子。
+- 核对方法：录屏后逐帧看。只看代码或只看结果，发现不了晃一下、慢半拍、先空再有。
 
 ## 7. 改什么，额外测什么
 
@@ -218,7 +244,8 @@ Editor接受前核对DOM/光标、原HTML/类型、documentEpoch和候选目录�
 | 人物线 | character-lines-model/store/ui、character-navigation | `character-lines-native.cjs`：保存、重开、两种 PDF 不泄漏私密记录 |
 | 自由板 | board-workspace-model/UI、board-polish、scene-notes | 拖动、缩放、磁吸、连线备注、多选、Delete、撤销 |
 | 大纲/故事板/幕 | outline-reorder、storyboard-drop、storyboard-acts | 多场双向排序、归幕/未归幕、折叠/空幕、多选和撤销 |
-| 分页/PDF | pagination-safety、pdf-transport、export-command-races | 真 PDF 大图与长稿、图文原位、A4、双列、续页 |
+| 分页/PDF | pagination-safety、pdf-snapshot、pdf-transport、export-command-races | 真 PDF 大图与长稿、图文原位、A4、双列、续页 |
+| 渲染范围/结构共享/动效 | smooth-editing、smooth-ui、input-performance、history | 163 页合成稿：打开、换视图、打字、多选、拖卡、两种 PDF，量两帧之间最长隔多久；动画录屏逐帧看；打开系统的“减少动态效果”再看一遍 |
 | 派生/统计/外观 | writing-derivation、source-integrity、reports、appearance、studio-theme、progress-bands | 长稿、改名/撤销/切稿缓存失效、日夜、长标题、目标比例/跳转、统计同步 |
 
 原生验收：先 `npm run build`，再建一个临时外壳目录，里面只放 `package.json`（`name` 必须是 `guangying-native-acceptance-qa`，`main` 指向本仓库的 `scripts/native-acceptance-launcher.cjs`），然后运行：
@@ -253,7 +280,7 @@ ad-hoc 本机签名不等于 Apple Developer ID 签名/公证；本机能打开�
 
 ## 9. 已知后续工作（不要混进小修）
 
-- CONT'D 与元素索引重复推导已加入共享只读派生，快捷输入目录也有来源字段复用；分页隐藏测量仍有全局重算空间。先用合成长稿分析，再保护排版就绪/字体等待/导出，不凭猜测重写。
+- CONT'D 与元素索引重复推导已加入共享只读派生，快捷输入目录也有来源字段复用，分页也只量改过的段落。写作页仍把全部段落放在页面里；要再快就得做成只挂载画面附近的段落，那会牵动选区、查找、跨段复制和创作版 PDF，须单独设计。
 - `.zhsp` 富文本兼容与主进程 IPC 安全边界需要专门审查；本轮剪贴板白名单不等于整个导入面已消毒。
 - 侧栏属性的直接归幕和故事板正式幕整块移动存在不同入口语义，后续统一前先明确用户规则并做全路径测试。
 - 双列修改单元素列归属后，DOM顺序可能不同于正文数组；本轮拒绝危险跨栏范围并提示安全替代，未重写双列布局/复制顺序。全面支持这种选择需要独立设计。

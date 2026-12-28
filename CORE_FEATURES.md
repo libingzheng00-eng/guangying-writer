@@ -39,7 +39,7 @@
 - **快捷输入安全边界**：旧正文编辑、粘贴、段中拆行携带的尾文不启用新跨类型识别，双列对白不扩展新跨类型语义；没有可匹配跨类型候选时保留原保守识别回退。候选须校验当前段落/类型/文本/光标/文档边界，段中光标、非折叠选区、修饰键、中文组合期及 `keyCode=229` 不得误接受。中文输入法确认汉字不能同时接受软件候选；Esc 仅收起候选并保焦。Tab/Shift+Tab 永远只做九类循环、清除旧候选、保留原光标位置；Shift+Enter 软换行不变。候选会话和缓存不写入 `.zhsp`、自动恢复或历史。**本新契约覆盖2026-10-07“只按当前类型匹配、Enter确认立即下一段”的旧要求**，历史日志不得作为恢复旧语义的依据。专项：`smarttype-test.cjs` / `smarttype-ui-test.cjs`，另需真实浏览器或 Electron 按键、连续 Tab 与输入法分层验收。
 - 写作多选模式下：普通点击可选择段落；Shift 点击正文或复选框可按正文顺序连续选择；删除只删除选中段落；普通写作模式绝不能被这套逻辑干扰。
 - `⌘/Ctrl+Z` 撤销与 `⌘/Ctrl+Shift+Z` 重做须支持多步恢复正文、卡片、关系线；输入及同一卡片连续移动/缩放可按既有规则合并，不得跨不相关操作误合并，批量删除必须一次完整撤回。
-- 输入性能：`setText` 仅不可变更新当前段落与元素列表，不能按每个字 JSON 复制/比较整个含图工程；未改对象可共享引用，但严禁直接修改当前工程或撤销快照。它与通用 `mutate` 必须共用同一历史提交规则。通用 `mutate` 只在草稿副本上修改（对象外壳复制，字符串和图片共用），提交前把内容没变的段落、卡片、设置换回原对象，撤销历史不能每步复制整部剧本和图片（`store/structural.ts`）。写作页段落、分页测量块按对象记忆渲染，打字时只重画当前段；分页测量稿停笔 180ms 后才换成新正文；状态栏统计、场景导航、进度栏占比条按延后的正文更新，不占输入那一帧。无变化/无效 ID 保留 redo、dirty、version 并切断合并窗口。自动保存保持约 900ms 停笔后保存最新正文/路径，连续修改增加约10秒截止点；订阅不能导致 App 整树随字重渲染。专项：`input-performance-test.cjs` / `autosave-recovery-test.cjs`；实际组合输入与重载恢复：`input-electron.cjs`。
+- 输入性能：`setText` 仅不可变更新当前段落与元素列表，不能按每个字 JSON 复制/比较整个含图工程；未改对象可共享引用，但严禁直接修改当前工程或撤销快照。它与通用 `mutate` 必须共用同一历史提交规则。通用 `mutate` 只在草稿副本上修改（对象外壳复制，字符串和图片共用），提交前把内容没变的段落、卡片、设置换回原对象（删掉、挪动几段而换上新列表时也一样），撤销历史不能每步复制整部剧本和图片（`store/structural.ts`）。打字、回车、Tab、退格合并、粗斜体只复制元素列表和改到的一两段。写作页段落按对象记忆渲染，打字时只重画当前段；停笔 180ms 后只把改过的段落放进隐藏稿重新量高度，没有整稿重量，也不长期保留隐藏稿；状态栏统计、场景导航、进度栏占比条按延后的正文更新，不占输入那一帧。无变化/无效 ID 保留 redo、dirty、version 并切断合并窗口。自动保存保持约 900ms 停笔后保存最新正文/路径，连续修改增加约10秒截止点；订阅不能导致 App 整树随字重渲染。专项：`input-performance-test.cjs` / `smooth-editing-test.cjs` / `autosave-recovery-test.cjs`；实际组合输入与重载恢复：`input-electron.cjs`。
 - **写作派生缓存红线（2026-10-07）**：元素索引和同人物续说提示按不可变元素数组共用只读派生；快捷输入目录按人物/场景/镜头/转场实际来源字段复用，动作/对白变化不得重复解析这些来源。改名、类型变更、删除、排序、活动段排除、撤销与文档边界仍须正确失效，设置开关即时生效。缓存不写入 `.zhsp`、自动恢复或历史，不改变 Tab、候选接受、CONT'D 规则；只减少重复推导，不重写分页、隐藏测量、字体等待或 PDF 排版。专项：writing-derivation / smarttype / writing / pagination-safety。
 
 ## 三、创作素材与 PDF 导出
@@ -82,7 +82,9 @@
 - 统计分析仅使用 `model/reports.ts` 的只读投影与 `styles/reports.css` 的统计页限定样式，不得替换编辑器、底栏、分页或导出共用计算。总量、幕/场景、人物及 CSV 排除省略场景、省略段落与备忘；词字数不是电影时长。正文涉及页数按当前排版有效元素所在页去重，各场涉及页数不能相加。人物只代表人物元素，括号版本合并统计但保留原有精确名称改名入口；拒绝空名/重名时输入须恢复，撤销仍可恢复正文。地点不明时标为未识别。专项：`node scripts/reports-test.cjs`。
 - 深色/日间模式都须保证菜单、输入、文字、按钮有足够对比；日间模式不得遗留深色文件菜单。
 - 标题页与设置打开后须把焦点移入对话框，Tab/Shift+Tab 在可用控件内闭环并将焦点控件滚入对话框可视区域，Esc 关闭；背景工具栏、正文和底栏暂时 inert，原生查找/视图命令不能偷走焦点。关闭后恢复仍有效的触发控件或原正文选区，不把旧文档选区套到新工程。对话框会话内的撤销不越过打开边界，保留工程保存、恢复与既有历史语义。文件菜单须支持方向键/Home/End、Esc、Tab/Shift+Tab及稳定焦点交接，并在外点、窗口失焦、视图或工程切换后关闭；普通菜单键不能泄漏到板面删除/连线命令。专项：`modal-ui-test.cjs` / `menu-ui-test.cjs`；真实绘制与系统输入仍另验。
-- 左侧导航可收起且可恢复，不应遮挡正文或工具栏。
+- 左侧导航可收起且可恢复，不应遮挡正文或工具栏。导航标出光标所在的那一场，写到下一场时标记跟过去。
+- **长内容分批出现（2026-12-27，用户要求）**：点视图按钮时按钮当场亮，内容在后台准备好再换上。双语只画画面附近的几组，正在写的那一组不撤；「只看未译」时，正在写的那一行在光标离开前必须留着。预览先画前三页，其余分批补上；没画全之前不得声明就绪，否则 PDF 会缺页。改一处只重画一处：写一张卡的简介、拖一张卡、写一段译文，别的卡片和段落不重画。专项：smooth-ui。
+- **动效（2026-12-27，用户要求）**：动画只动透明度、位移和缩放，不参与排版；稿纸、正文、素材卡坐标、分页和 PDF 不受影响。变化本身当场完成：弹窗、菜单关掉时真的那一个立即拿掉，焦点、快捷键、再次打开都不等动画；留下的影子不能点、读屏不念、不带编号和角色、不进导出。系统开了「减少动态效果」时全部直接到位；导出 PDF 期间全部停住。新增动画走 `styles/motion.css`、`utils/motion.ts`、`utils/glide.ts`，不在组件里各写一套。专项：smooth-ui，另需在真实软件里看。
 
 ## 六、每次提交前至少验证
 
@@ -92,7 +94,7 @@ npm run build
 npm run test:core
 ```
 
-`test:core` 当前统一运行61套源码专项，各平台CI通过统一runner获取同一清单；这不等于原生验收通过。单项定位可运行：
+`test:core` 当前统一运行70套源码专项，各平台CI通过统一runner获取同一清单；这不等于原生验收通过。单项定位可运行：
 
 ```bash
 node scripts/core-guard.cjs
@@ -109,6 +111,8 @@ node scripts/menu-ui-test.cjs
 node scripts/zhsp-compat-test.cjs
 node scripts/history-test.cjs
 node scripts/input-performance-test.cjs
+node scripts/smooth-editing-test.cjs
+node scripts/smooth-ui-test.cjs
 node scripts/autosave-recovery-test.cjs
 node scripts/recovery-disk-test.cjs
 node scripts/draft-import-test.cjs
@@ -153,6 +157,8 @@ node scripts/progress-bands-test.cjs
 | 旧稿识别、文件编码与 Word 读取、粘贴分段、新建后光标 | `src/io/draftText.ts`、`wordText.ts`、`draftFile.ts`、`src/app/pasteDraft.ts`、`useCommands.ts`、`electron/draftFile.js` | draft-import / file-commands / clipboard-ui / 实机打开 Word 与 GBK 文本 |
 | 工程临时落盘、上一版备份、原子替换与 IPC 结果 | `electron/projectSave.js`、`electron/main.js`、`src/app/useCommands.ts` | project-save / project-save-ipc / file-commands / 独立临时工程实测 |
 | 只读元素/续说派生与快捷输入目录复用 | `src/model/flow.ts`、`src/model/smarttype.ts`、`Editor.tsx`、`PaginationProvider.tsx` | writing-derivation / smarttype / writing / 长稿与原生输入 |
+| 长剧本不停顿：只改动到的段落、只量改过的段落、长内容分批出现 | `src/store/structural.ts`、`history.ts`、`PaginationProvider.tsx`、`BilingualView.tsx`、`PreviewView.tsx`、`src/hooks/` | smooth-editing / smooth-ui / input-performance / pagination-safety / 长稿实机 |
+| 动效与减少动态效果、导出时停住 | `src/styles/motion.css`、`src/utils/motion.ts`、`src/utils/glide.ts`、`src/hooks/use*Motion.ts` | smooth-ui / 实机逐帧看 |
 | 场景进度与跳转、角色改名同步 | `ProgressBar.tsx`、`progress.ts`、`ReportsView.tsx`、`store.ts` | writing / render / history / 实机跳转 |
 
 表中未写完整路径的组件位于 `src/components/`，模型位于 `src/model/`，`useCommands.ts` 位于 `src/app/`。表中的 `store.ts` 指 `src/store/` 下的状态层：业务操作按功能分在 `src/store/slices/` 里，撤销与合并规则在 `src/store/history.ts`。测试入口名称对应 `scripts/` 中同名 `*-test.cjs` 或 `*-electron.cjs` 文件。
