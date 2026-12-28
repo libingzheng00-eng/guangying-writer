@@ -369,6 +369,18 @@ const deferred = () => {
     check(`${kind} export does not mark project saved or alter history`, [state().project, state().filePath, state().dirty, state().past, state().future, state().version, state().documentEpoch], [beforeExport.project, beforeExport.filePath, beforeExport.dirty, beforeExport.past, beforeExport.future, beforeExport.version, beforeExport.documentEpoch]);
   }
 
+  // Markdown 把人物名和提示写在同一行：中间插了提示、连着几段对白、人物后面没有对白，都不能多出空的星号或丢字。
+  const spoken = fixture('合成对白');
+  spoken.titlePage.show = false;
+  spoken.elements = [
+    ['character', '周岚'], ['parenthetical', '（低声）'], ['dialogue', '打烊了。'], ['parenthetical', '（抬头）'], ['dialogue', '明天再来。'], ['dialogue', '真的。'],
+    ['character', '陈默'], ['action', '陈默没有回答。'], ['character', '老板'], ['parenthetical', '（咳嗽）'], ['parenthetical', '（摆手）'], ['transition', '切至：'], ['character', '周岚'],
+  ].map(([type, text], index) => ({ id: `spoken-${index}`, type, text }));
+  check('Markdown export writes every cue once and never an empty name', toMarkdown(spoken).trim().split('\n\n'), [
+    '**周岚** （低声）', '打烊了。', '（抬头）', '明天再来。', '真的。',
+    '**陈默**', '陈默没有回答。', '**老板** （咳嗽）', '（摆手）', '*切至：*', '**周岚**',
+  ]);
+
   console.log(`PASS file commands: ${assertions} synthetic checks; no real files written.`);
 })().catch(error => { console.error(error.stack || error); process.exitCode = 1; })
   .finally(async () => { if (root) await act(async () => root.unmount()); dom.window.close(); });

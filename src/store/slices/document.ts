@@ -4,7 +4,7 @@ import { sampleProject } from '../../model/sample';
 import { cnNum } from '../../utils/text';
 import type { StoreState, SetState, GetState } from '../types';
 import { HISTORY_LIMIT, resetCoalesce, projectChange, historySelection } from '../history';
-import { draftCopy, keepUnchanged } from '../structural';
+import { draftCopyLazily, keepUnchanged } from '../structural';
 
 
 /** 文档生命周期与撤销历史：打开、新建、保存标记、通用修改、撤销重做。 */
@@ -79,12 +79,13 @@ export const createDocumentSlice = (set: SetState, get: GetState): Partial<Store
       // Review libraries are immutable branches. Ordinary typing/structure edits
       // must not duplicate every saved version into every undo snapshot.
       const { revisionWorkspace, annotations, characterWorkspace, ...body } = project;
-      // 草稿只复制对象外壳，图片等长字符串共用；不再整份 JSON 复制工程。
-      const next = draftCopy(body) as ScriptProject;
+      // 草稿只复制对象外壳，图片等长字符串共用；正文等 fn 真的读到才复制。
+      const { draft: next, settle } = draftCopyLazily(body as ScriptProject, 'elements');
       if (revisionWorkspace) next.revisionWorkspace = revisionWorkspace;
       if (annotations) next.annotations = annotations;
       if (characterWorkspace) next.characterWorkspace = characterWorkspace;
       fn(next);
+      settle();
       const { revisionWorkspace: nextWorkspace, annotations: nextAnnotations, characterWorkspace: nextCharacters } = next;
       delete next.revisionWorkspace;
       delete next.annotations;

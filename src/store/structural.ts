@@ -2,7 +2,7 @@
  * 通用修改（mutate）用的草稿复制与结构共享。
  *
  * - draftCopy：只复制对象和数组的外壳；字符串（包括图片 data URL）按值共享，
- *   不再每次把整个工程 JSON 序列化再解析一遍。
+ *   不再每次把整个工程 JSON 序列化再解析一遍。draftCopyLazily 连正文也等读到才复制。
  * - keepUnchanged：改完以后，把内容没有变化的部分换回原来的对象。
  *   撤销历史只多保存真正改动的段落，没改的段落、图片、设置都与上一步共用；
  *   写作页也只重画改动过的段落。
@@ -10,7 +10,8 @@
  * 与原来的 JSON 复制保持同样的判断：值为 undefined 的键视同不存在，NaN 与 NaN 相等。
  * 调用者拿到的草稿是全新的对象，可以随意修改；已提交的快照永远不会被改动。
  * keepUnchanged 只改写 draftCopy 造出来的草稿对象；修改函数从别处放进来的对象
- * （例如改稿库里的旧段落）只比较、不改写。
+ * （例如改稿库里的旧段落）只比较、不改写。用 filter、slice 换上来的新列表也不改写，
+ * 但会另抄一份，把里面没变的段落换回原来的对象。
  */
 
 type Plain = Record<string, unknown>;
@@ -50,6 +51,42 @@ export function draftCopy<T>(value: T): T {
   return value;
 }
 
+/**
+ * 与 draftCopy 相同，但 lazyKey 这一项等修改函数真的读到时才复制。
+ * 写卡片简介、拖卡片、改设置时根本不看正文，几千段正文就不必每次复制、再逐段比对。
+ * 修改函数返回后必须调用 settle，把这一项变回普通字段（没读过就仍是原来的对象）。
+ */
+export function draftCopyLazily<T extends object>(value: T, lazyKey: keyof T & string): { draft: T; settle: () => void } {
+  const source = value as Plain;
+  const out: Plain = {};
+  let current = source[lazyKey];
+  let copied = false;
+  for (const key of Object.keys(source)) {
+    if (key === lazyKey) {
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => { if (!copied) { copied = true; current = draftCopy(current); } return current; },
+        set: (next: unknown) => { copied = true; current = next; },
+      });
+      continue;
+    }
+    const item = source[key];
+    if (item === undefined || typeof item === 'function') continue;
+    assign(out, key, draftCopy(item));
+  }
+  drafts.add(out);
+  return {
+    draft: out as T,
+    settle: () => {
+      // 修改函数可能已经整项删掉它；那时不再放回来。
+      if (Object.prototype.hasOwnProperty.call(out, lazyKey)) {
+        Object.defineProperty(out, lazyKey, { value: current, enumerable: true, writable: true, configurable: true });
+      }
+    },
+  };
+}
+
 /** 把 next 里与 prev 内容相同的部分换回 prev 的对象；整体相同时直接返回 prev。 */
 export function keepUnchanged<T>(prev: T, next: T): T {
   return share(prev, next) as T;
@@ -78,7 +115,7 @@ function shareObject(prev: Plain, next: Plain): Plain {
       // 别处放进来的对象不改写；它已经不同于 prev，原样留用即可。
       if (!writable) return next;
     }
-    if (kept !== value) assign(next, key, kept);
+    if (writable && kept !== value) assign(next, key, kept);
   }
   if (!same) return next;
   // next 的每个键都与 prev 相同；prev 还有别的有效键时仍算改动（键被删除）。
@@ -88,9 +125,10 @@ function shareObject(prev: Plain, next: Plain): Plain {
 }
 
 function shareArray(prev: unknown[], next: unknown[]): unknown[] {
-  const writable = drafts.has(next);
+  // 删掉几段、挪动一场时，修改函数换上来的是一个新列表，里面几千段其实都没变：
+  // 不找回原来的对象，整部剧本就会全部重画、重量，撤销历史也会多存一整份。
+  let out = drafts.has(next) ? next : undefined;
   let same = prev.length === next.length;
-  if (!same && !writable) return next;
   let byId: Map<string, unknown> | undefined;
   for (let i = 0; i < next.length; i++) {
     const item = next[i];
@@ -107,11 +145,8 @@ function shareArray(prev: unknown[], next: unknown[]): unknown[] {
       base = byId.get(id);
     }
     const kept = base === undefined ? item : share(base, item);
-    if (kept !== prev[i]) {
-      same = false;
-      if (!writable) return next;
-    }
-    if (kept !== item) next[i] = kept;
+    if (kept !== prev[i]) same = false;
+    if (kept !== item) (out ??= next.slice())[i] = kept;
   }
-  return same ? prev : next;
+  return same ? prev : out ?? next;
 }

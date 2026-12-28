@@ -1,6 +1,7 @@
 import React, { memo, useRef } from 'react';
 import { safeEmbeddedImageSource } from '../../utils/displayValues';
 import { RichNoteField } from '../RichNoteField';
+import { removeWithFade } from '../../utils/motion';
 
 /** 与 CSS 中的 clamp() 相同：卡片不超出写作区右缘，免得出现横向滚动条。保存的坐标不变。 */
 function shownX(x: number, layerWidth: number, cardWidth: number): number {
@@ -40,7 +41,7 @@ function WritingMaterialCardsView({ cards, onUpdate, onMove, onDelete }: {
             <span className="writing-material-card__kind" aria-hidden>{card.kind === 'image' ? '▣' : '◌'}</span>
             <input value={card.title || ''} placeholder={card.kind === 'image' ? '图片素材' : '声音设计'} aria-label={card.kind === 'image' ? '图片卡标题' : '声音卡标题'} onChange={(e) => onUpdate(card.id, { title: e.target.value })} />
             <span className="writing-material-card__drag" title="拖动卡片" aria-hidden>⠿</span>
-            <button type="button" title={`删除这张${card.kind === 'image' ? '图片' : '声音'}卡`} aria-label={`删除这张${card.kind === 'image' ? '图片' : '声音'}卡`} onClick={() => onDelete(card.id)}>×</button>
+            <button type="button" title={`删除这张${card.kind === 'image' ? '图片' : '声音'}卡`} aria-label={`删除这张${card.kind === 'image' ? '图片' : '声音'}卡`} onClick={(event) => removeWithFade([event.currentTarget.closest<HTMLElement>('.writing-material-card')], () => onDelete(card.id))}>×</button>
           </header>
           {card.kind === 'image' && card.img ? (safeEmbeddedImageSource(card.img)
             ? <img className="writing-material-card__image" src={safeEmbeddedImageSource(card.img)} alt={card.title || '图片素材'} draggable={false} />

@@ -70,15 +70,13 @@ export const createScenesSlice = (set: SetState, get: GetState): Partial<StoreSt
     moveScenesToAct: (ids, actId, placement) => get().mutate(p => moveStoryboardScenes(p, ids, actId, placement)),
 
     addSceneAfter: (elementId) => {
-      const { insertAfter, project } = get();
+      const { insertSceneAfter, project } = get();
       const idx = project.elements.findIndex((e) => e.id === elementId);
       if (idx < 0) return;
       // 跳到该场景末尾
       let end = idx + 1;
       while (end < project.elements.length && project.elements[end].type !== 'scene_heading') end += 1;
-      const before = project.elements[end - 1];
-      const id = insertAfter(before.id, 'scene_heading');
-      insertAfter(id, 'action');
+      insertSceneAfter(project.elements[end - 1].id);
     },
 
     deleteScene: (elementId) => {

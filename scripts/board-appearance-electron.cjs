@@ -11,6 +11,8 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const renderer = process.env.GUANGYING_TEST_RENDERER || path.join(root, 'dist-renderer/index.html');
 ipcMain.handle('app:recent', () => []);
 ipcMain.handle('app:info', () => ({ version: 'board-qa', platform: process.platform }));
+ipcMain.handle('recovery:read', () => null);
+ipcMain.handle('recovery:write', () => {});
 let win;
 const checks = [];
 const run = js => win.webContents.executeJavaScript(js);

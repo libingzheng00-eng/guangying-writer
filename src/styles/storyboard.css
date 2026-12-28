@@ -16,6 +16,8 @@
   .cards .cards__act-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cards .cards__act-hint { flex: 1; min-width: 150px; color: var(--muted); font-size: 12px; }
   .cards .cards__collapse { border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 5px 8px; }
+  .cards .cards__collapse > span { display: inline-block; }
+  .cards .cards__collapse[aria-expanded='false'] > span { transform: rotate(-90deg); }
   .cards .cards__grid[hidden] { display: none; }
   .cards .cards__grid { gap: 18px; }
   .cards .cards__empty { padding: 26px; background: transparent; font-size: 13px; }

@@ -347,6 +347,21 @@ textarea {
   background: rgba(88,166,255,.16);
   box-shadow: var(--glow-cyan);
 }
+/* 内容宽度固定、贴着侧栏右缘：收放时整块跟着边缘滑动，不会被挤成窄条重新折行。 */
+.sidebar__clip {
+  flex: 1;
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: flex-end;
+}
+.sidebar__content {
+  flex: 0 0 287px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .sidebar__tabs {
   display: flex;
   border-bottom: 1px solid var(--border);
@@ -494,7 +509,8 @@ textarea {
   flex-direction: column;
   opacity: 0;
 }
-.nav-item:hover .nav-item__ops {
+.nav-item:hover .nav-item__ops,
+.nav-item__ops:focus-within {
   opacity: 1;
 }
 .nav-item__ops button {
@@ -756,12 +772,14 @@ textarea {
 .sc-el[data-tr]::after { content: attr(data-tr); display: block; white-space: pre-wrap; font-weight: 400; text-transform: none; color: var(--muted, #6b7280); }
 .preview__page .sc-el[data-tr]::after, .sc-measure .sc-el[data-tr]::after { color: #4b5563; }
 .sc-el--character.has-contd[data-tr]::after { content: " " attr(data-contd) "\A" attr(data-tr); white-space: pre-wrap; }
-/* 备选台词记号：有多个版本的对白在左侧页边显示「⇄ 版本数」；只在写作页，预览和打印不显示。 */
+/* 备选台词记号：有多个版本的对白在左侧页边显示「⇄ 版本数」；只在写作页，预览、打印和导出创作版时不显示。 */
 @media screen {
-  .editor .sc-el--dialogue[data-alts]::before {
+  .app-shell:not([data-exporting]) .editor .sc-el--dialogue[data-alts]::before {
     content: '⇄' attr(data-alts); position: absolute; left: -46px; top: 0; padding: 0 4px; border-radius: 4px;
     background: var(--accent-soft, rgba(91, 91, 214, .08)); color: var(--accent); font: 600 11px/18px -apple-system, BlinkMacSystemFont, sans-serif; pointer-events: none;
   }
+  /* 修订色条和这个记号是同一个伪元素：两样都有时记号照常宽，色条改成它左边的一道边。 */
+  .app-shell:not([data-exporting]) .editor .sc-el--dialogue.has-rev[data-alts]::before { width: auto; bottom: auto; border-left: 3px solid var(--rev-color); white-space: nowrap; }
 }
 .sc-el--character.has-contd::after {
   content: attr(data-contd);
@@ -1115,6 +1133,11 @@ textarea {
   zoom: var(--zoom, 1);
   overflow: hidden;
 }
+/* 画面外的页先不排版、不绘制，长剧本切到预览和缩放都不必等全部页面。每页有固定宽高，滚动条长度不受影响。
+   导出 PDF 要冻结完整排版，所以导出时关掉（data-exporting）；打印也不启用。 */
+@media screen {
+  .preview:not([data-exporting]) .preview__page { content-visibility: auto; }
+}
 /* 预览页内的剧本文字强制深色，避免继承暗色主题导致白底浅字（PDF 空白） */
 .preview__page .sc-el {
   color: inherit;
@@ -1302,8 +1325,11 @@ textarea {
   background: var(--border);
 }
 .statusbar__type {
+  /* 按最长的“场次标题”留位，没有光标时也留着：换到别的类型、撤销之后，旁边的恢复点文字不左右跳。 */
+  min-width: 4em;
   color: var(--accent);
   font-weight: 600;
+  text-align: right;
 }
 .badge {
   background: var(--accent-soft);
@@ -1593,7 +1619,6 @@ textarea {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1615,6 +1640,15 @@ textarea {
 }
 .modal--wide {
   width: 760px;
+}
+/* 有页签的弹窗上沿固定：换页签时标题和页签停在原处，只有下沿伸缩，点过的页签不会从指针下面跑开。
+   滚动条的位置也一直留着，内容不会因为它出现而左右挪。 */
+.modal--tabbed {
+  align-self: flex-start;
+  margin-top: 8vh;
+}
+.modal--tabbed .modal__body {
+  scrollbar-gutter: stable;
 }
 .modal__head {
   display: flex;
@@ -2580,13 +2614,15 @@ textarea {
 .writing-select-toolbar button:disabled { opacity: .38; cursor: default; }
 .writing-select-toolbar span { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .writing-select-row { position: relative; }
+/* 多选时整片正文只读。一条样式就够：逐段改几千个 contenteditable 属性，浏览器每改一个都要重算一次样式，界面会停住。 */
+.script-flow[data-selecting] .sc-el--editable { -webkit-user-modify: read-only; cursor: default; }
 .writing-select-row > input { position: absolute; left: -28px; top: 8px; width: 18px; height: 18px; cursor: pointer; }
 .doc-title { -webkit-app-region: no-drag; cursor: pointer; }
 .statusbar__recovery { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .statusbar__recovery.is-error { color: #b54432; }
 
 /* 具名选项对话框：每个按钮都写明后果，不再依赖「确定 / 取消」的隐含意思。 */
-.choice-dialog { width: min(460px, calc(100vw - 32px)); }
+.choice-dialog { width: min(460px, calc(100vw - 32px)); color: var(--text); }
 .choice-dialog__message { margin: 0 0 12px; line-height: 1.7; white-space: pre-line; }
 .choice-dialog__warning { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--danger, #d9534f); line-height: 1.6; }
 .choice-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

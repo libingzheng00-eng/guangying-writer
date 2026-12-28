@@ -71,6 +71,7 @@ function nativeMenus(platform) {
       if (name === './security') return require('../electron/security');
       if (name === './fileAccess') return require('../electron/fileAccess');
       if (name === './recentProjects') return require('../electron/recentProjects');
+      if (name === './recoveryFile') return require('../electron/recoveryFile');
       throw new Error(`Unexpected main dependency: ${name}`);
     },
   }, { filename: mainFile });

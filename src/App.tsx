@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from './store/store';
 import { PaginationProvider } from './hooks/PaginationProvider';
 import { Editor } from './components/Editor';
@@ -19,18 +19,20 @@ import { isElectron } from './io/native';
 import { sampleProject } from './model/sample';
 import { hexToRgba } from './utils/color';
 import { resolveFontColor } from './model/appearance';
-import { subscribeAutosave } from './app/autosaveSubscription';
-import { readRecovery, createRecoveryWriter, recoveryErrorMessage } from './app/autosaveStorage';
+import { newestRecovery } from './app/autosaveStorage';
+import { startRecoverySession } from './app/recoverySession';
 import { useRecoveryStatus } from './app/recoveryStatus';
 import { ownsNativeHistory, runEditHistory } from './utils/editHistory';
 import { createModalSession, type ModalSession } from './app/modalFocus';
 import { StartupPage } from './components/StartupPage';
 import { ChoiceDialogHost } from './components/ChoiceDialog';
-import { bridge, type RecentProject } from './io/native';
+import { bridge, recoveryDisk, type RecentProject } from './io/native';
 import { readStartupPreference, writeStartupPreference, type StartupPreference } from './app/startupPreference';
 import { subscribeWritingContextPersistence } from './app/writingContext';
 import { RevisionWorkspaceDialog } from './components/RevisionWorkspaceDialog';
 import { captureReviewContext, type ReviewContext } from './app/reviewContext';
+import { useShownView } from './hooks/useShownView';
+import { TOAST_LEAVE_MS, toastDuration } from './utils/motion';
 
 export default function App() {
   const view = useStore((s) => s.view);
@@ -39,7 +41,9 @@ export default function App() {
   const appTheme = useStore((s) => s.appTheme);
   // 只订阅窗口标题真正需要的字段；避免每次打字都让整个 App 树重新渲染。
   const projectName = useStore((s) => s.project.name);
+  const exporting = useStore((s) => s.pdfExportMode !== null);
   const [homeOpen, setHomeOpen] = useState(true);
+  const shownView = useShownView(homeOpen);
   const [activated, setActivated] = useState(false);
   const [startupReady, setStartupReady] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -56,6 +60,7 @@ export default function App() {
   // 启动时访达是否交来了要打开的工程：有就直接打开它，不再自动续上次的稿子。
   const finderCheck = useRef<Promise<boolean>>(Promise.resolve(false));
   const contextSubscription = useRef<ReturnType<typeof subscribeWritingContextPersistence> | null>(null);
+  const recoveryOrigin = useRef<Parameters<typeof startRecoverySession>[0]['origin']>({ seq: 0, keepDisk: false });
   const activateProject = useCallback(() => { setActivated(true); setHomeOpen(false); resumePending.current = false; }, []);
   const [dialog, setDialog] = useState<null | 'settings' | 'title' | 'review'>(null);
   const [reviewContext, setReviewContext] = useState<ReviewContext | null>(null);
@@ -78,33 +83,34 @@ export default function App() {
   const commands = useCommands({ onActivate: activateProject, beforeReplace: () => { contextSubscription.current?.flush(); } });
   const isSaving = commands.isSaving;
   // 与工作台共用纯色背景；仅改变显示，不改变稿纸或素材的坐标。
-  const writeBg = appTheme === 'day'
-    ? 'linear-gradient(#f7f7f8, #f7f7f8)'
-    : 'linear-gradient(#111113, #111113)';
+  const backdrop = appTheme === 'day' ? '#f7f7f8' : '#111113';
+  const writeBg = `linear-gradient(${backdrop}, ${backdrop})`;
 
   /* 启动：读取自动保存或示例剧本 */
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
     finderCheck.current = bridge.hasFinderOpen().catch(() => false);
-    // Obtaining window.localStorage itself can throw in a restricted context.
-    let recovered;
-    try { recovered = readRecovery(window.localStorage); }
-    catch { recovered = { snapshot: null, source: null, warning: '无法读取自动恢复存储。请手动保存工程文件。' }; }
-    const saved = recovered.snapshot;
-    useStore.getState().loadProject(saved?.project ?? sampleProject(), saved?.filePath ?? null, saved?.context);
-    // Recovery is not proof of a completed disk save. Loading is independent of
-    // migration: quota/permissions must never replace recovered writing by blank.
-    if (saved) useStore.setState({ dirty: true });
-    setHasRecovery(!!saved);
-    setStartupWarning(recovered.warning);
-    if (preference === 'resume' && saved) activateProject();
-    else resumePending.current = preference === 'resume' && !recovered.warning;
-    setStartupReady(true);
-    if (recovered.warning) {
-      useRecoveryStatus.setState({ phase: 'error', error: recovered.warning, lastSuccess: null });
-      useStore.getState().notify(recovered.warning, 'error');
-    }
+    const start = (diskCopy: { raw: string | null; failed?: boolean }) => {
+      const { snapshot: saved, warning, ...origin } = newestRecovery(() => window.localStorage, diskCopy);
+      recoveryOrigin.current = origin;
+      useStore.getState().loadProject(saved?.project ?? sampleProject(), saved?.filePath ?? null, saved?.context);
+      // Recovery is not proof of a completed disk save. Loading is independent of
+      // migration: quota/permissions must never replace recovered writing by blank.
+      if (saved) useStore.setState({ dirty: true });
+      setHasRecovery(!!saved);
+      setStartupWarning(warning);
+      if (preference === 'resume' && saved) activateProject();
+      else resumePending.current = preference === 'resume' && !warning;
+      setStartupReady(true);
+      if (warning) {
+        useRecoveryStatus.setState({ phase: 'error', error: warning, lastSuccess: null });
+        useStore.getState().notify(warning, 'error');
+      }
+    };
+    const disk = recoveryDisk();
+    if (disk) disk.read().then((raw) => start({ raw }), () => start({ raw: null, failed: true }));
+    else start({ raw: null });
   }, []);
 
   useEffect(() => {
@@ -214,50 +220,8 @@ export default function App() {
     // Landing-page decisions must not replace an existing recovery point with
     // the initial blank project, including StrictMode mount/cleanup and close.
     if (!activated) return;
-    let failureReported = false;
-    let epoch = useStore.getState().documentEpoch;
-    const writeRecovery = createRecoveryWriter(() => window.localStorage);
-    const subscription = subscribeAutosave(useStore, (saved) => {
-      try {
-        writeRecovery(saved);
-        failureReported = false;
-        useRecoveryStatus.setState({ phase: 'saved', error: null, lastSuccess: Date.now() });
-        return true;
-      } catch (error) {
-        const message = recoveryErrorMessage(error);
-        useRecoveryStatus.setState({ phase: 'error', error: message });
-        // One toast per failure episode, not a modal on every keystroke.
-        if (!failureReported) useStore.getState().notify(message, 'error');
-        failureReported = true;
-        return false;
-      }
-    }, undefined, () => {
-      const currentEpoch = useStore.getState().documentEpoch;
-      if (currentEpoch !== epoch) {
-        epoch = currentEpoch;
-        useRecoveryStatus.setState({ lastSuccess: null });
-      }
-      // 连续打字时状态已是「待更新」，不必每个字都通知一次状态栏。
-      const phase = useRecoveryStatus.getState().phase;
-      if (phase !== 'error' && phase !== 'pending') useRecoveryStatus.setState({ phase: 'pending' });
-    });
-    const flush = () => { contextSubscription.current?.flush(); return subscription.flush(); };
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      const recovered = flush();
-      const state = useStore.getState();
-      const uncommittedDraft = !!document.querySelector('[data-project-draft-pending="true"]');
-      if (state.dirty || uncommittedDraft || !recovered || isSaving()) {
-        event.preventDefault();
-        event.returnValue = '';
-      }
-    };
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', beforeUnload);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', beforeUnload);
-      subscription();
-    };
+    return startRecoverySession({ disk: recoveryDisk(), origin: recoveryOrigin.current, isSaving,
+      flushContext: () => { contextSubscription.current?.flush(); } });
   }, [isSaving, activated]);
 
   useEffect(() => {
@@ -293,8 +257,9 @@ export default function App() {
         return;
       }
       if (action === 'file:home') { showHome(); return; }
-      if (action === 'file:openFromFinder') { openFromFinder(); return; }
-      if (homeOpen && action !== 'file:new' && action !== 'file:open') return;
+      // 恢复点还没读完时不能新建或打开，否则读到的稿子会把它盖掉；访达交来的文件等读完再开。
+      if (action === 'file:openFromFinder') { if (startupReady) openFromFinder(); else finderCheck.current = Promise.resolve(true); return; }
+      if (homeOpen && (!startupReady || (action !== 'file:new' && action !== 'file:open'))) return;
       switch (action) {
         case 'file:new':
           commands.newFile();
@@ -403,11 +368,38 @@ export default function App() {
       };
     }
     return off;
-  }, [commands, openDialog, homeOpen, showHome, openFromFinder]);
+  }, [commands, openDialog, homeOpen, startupReady, showHome, openFromFinder]);
+
+  // 视图没换就不重画：点视图按钮的那一帧只更新顶栏。
+  const { exportPdf } = commands;
+  const workspace = useMemo(() => <>
+    {shownView !== 'character-lines' && shownView !== 'bilingual' ? <Sidebar /> : null}
+    <main className="app-main">
+      {shownView === 'write' ? <Editor /> : null}
+      {shownView === 'cards' ? <CardsView /> : null}
+      {shownView === 'board' ? <BoardView /> : null}
+      {shownView === 'preview' ? <PreviewView onExportPdf={exportPdf} /> : null}
+      {shownView === 'reports' ? <ReportsView /> : null}
+      {shownView === 'bilingual' ? <BilingualView /> : null}
+      {shownView === 'character-lines' ? <CharacterLinesView onLocate={target => useStore.getState().requestCharacterSource(target)} onReturnToWriting={() => useStore.getState().setView('write')} /> : null}
+    </main>
+  </>, [shownView, exportPdf]);
+
+  // 换日间 / 夜间时整个界面一起变，不让几百个按钮各自慢慢变色。
+  const shell = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = shell.current;
+    if (!node) return;
+    node.dataset.still = '';
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { delete node.dataset.still; }); });
+    return () => { cancelAnimationFrame(frame); delete node.dataset.still; };
+  }, [appTheme]);
+  // 窗口自己的底色也跟着换（主进程听 theme-color）：夜间启动、拉大窗口时，边上不会先露出一块白。
+  useLayoutEffect(() => { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', backdrop); }, [backdrop]);
 
   return (
-    <PaginationProvider>
-      <div className="app-shell" data-theme={appTheme}>
+    <PaginationProvider view={shownView}>
+      <div ref={shell} className="app-shell" data-theme={appTheme} data-exporting={exporting || undefined}>
         <div className="write-bg" aria-hidden style={{ backgroundImage: writeBg }} />
         {homeOpen ? <StartupPage recentItems={recentItems} loading={!startupReady || recentLoading}
           busy={commands.isOpening || recentBusy} error={recentError} warning={startupWarning} preference={preference}
@@ -424,38 +416,31 @@ export default function App() {
           continueLabel={activated ? `继续当前写作 · ${projectName}` : hasRecovery ? `继续上次写作 · ${projectName}` : undefined}
           onContinue={activated || hasRecovery ? activateProject : undefined} /> : <>
         <Toolbar commands={commands} modalOpen={dialog !== null} onOpenHome={showHome} onOpenSettings={() => openDialog('settings')} onOpenTitle={() => openDialog('title')} onOpenReview={() => openDialog('review')} />
-        <div className="app-body">
-          {view !== 'character-lines' && view !== 'bilingual' ? <Sidebar /> : null}
-          <main className="app-main">
-            {view === 'write' ? <Editor /> : null}
-            {view === 'cards' ? <CardsView /> : null}
-            {view === 'board' ? <BoardView /> : null}
-            {view === 'preview' ? <PreviewView onExportPdf={commands.exportPdf} /> : null}
-            {view === 'reports' ? <ReportsView /> : null}
-            {view === 'bilingual' ? <BilingualView /> : null}
-            {view === 'character-lines' ? <CharacterLinesView onLocate={target => useStore.getState().requestCharacterSource(target)} onReturnToWriting={() => useStore.getState().setView('write')} /> : null}
-          </main>
-        </div>
+        <div className="app-body">{workspace}</div>
         <StatusBar />
         </>}
-        {findRequest > 0 && view === 'write' ? <FindPanel request={findRequest} onClose={() => setFindRequest(0)} /> : null}
+        {findRequest > 0 && view === 'write' ? <FindPanel request={findRequest} scriptReady={shownView === 'write'} onClose={() => setFindRequest(0)} /> : null}
         {dialog === 'settings' ? <SettingsDialog onClose={closeDialog} session={modalSession.current!} /> : null}
         {dialog === 'title' ? <TitlePageDialog onClose={closeDialog} session={modalSession.current!} /> : null}
         {dialog === 'review' && reviewContext ? <RevisionWorkspaceDialog onClose={closeDialog} session={modalSession.current!} context={reviewContext} /> : null}
         <ChoiceDialogHost />
-        {toast ? <Toast text={toast.text} kind={toast.kind} ts={toast.ts} /> : null}
+        {commands.isExporting ? <div className="toast toast--busy" role="status">正在导出 PDF…</div> : null}
+        {toast ? <Toast key={toast.ts} text={toast.text} kind={toast.kind} /> : null}
       </div>
     </PaginationProvider>
   );
 }
 
-function Toast({ text, kind, ts }: { text: string; kind: string; ts: number }) {
-  const [show, setShow] = useState(true);
+/** 停留够读完的时间，再淡出；新提示会换成新的一条，从头计时。 */
+function Toast({ text, kind }: { text: string; kind: string }) {
+  const [phase, setPhase] = useState<'shown' | 'leaving' | 'gone'>('shown');
   useEffect(() => {
-    setShow(true);
-    const t = setTimeout(() => setShow(false), 3200);
-    return () => clearTimeout(t);
-  }, [ts]);
-  if (!show) return null;
-  return <div className={`toast toast--${kind}`}>{text}</div>;
+    setPhase('shown');
+    const duration = toastDuration(text);
+    const leave = setTimeout(() => setPhase('leaving'), duration);
+    const remove = setTimeout(() => setPhase('gone'), duration + TOAST_LEAVE_MS);
+    return () => { clearTimeout(leave); clearTimeout(remove); };
+  }, [text]);
+  if (phase === 'gone') return null;
+  return <div className={`toast toast--${kind}`} data-leaving={phase === 'leaving' || undefined}>{text}</div>;
 }

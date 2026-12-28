@@ -109,6 +109,154 @@ const esbuild = require('esbuild');
   assert.equal(dualConsumed, 90, '双列所有行均须保留');
   scenarios += 1;
 
+  /* ------------------------------ 双列换页 ------------------------------ */
+
+  // 合成双列：每栏一串 [类型, 行数]，按段前空行依次往下排，就是真实版面量到的位置。单独一段写成 [类型, 行数]。
+  const pageOfDual = (items, { capacity = 36, before = {}, change = () => {} } = {}) => {
+    const project = createProject();
+    project.titlePage.show = false;
+    const spaceBefore = (type) => before[type] ?? (type === 'dialogue' || type === 'parenthetical' ? 0 : 1);
+    for (const type of Object.keys(project.settings.indent)) project.settings.indent[type].spaceBefore = spaceBefore(type);
+    const heights = new Map(), columns = new Map();
+    project.elements = items.flatMap((item, index) => {
+      if (Array.isArray(item)) {
+        heights.set(`s:p${index}`, item[1] * 20);
+        return [{ id: `p${index}`, type: item[0], text: `合成段落 ${index}` }];
+      }
+      const sides = ['left', 'right'].map((dual) => {
+        let bottom = 0;
+        return item[dual].map(([type, lines], i) => {
+          const top = bottom + spaceBefore(type);
+          bottom = top + lines;
+          return { element: { id: `p${index}-${dual}-${i}`, type, text: `合成 ${dual} ${i}`, dual, dualGroup: `g${index}` }, top, lines };
+        });
+      });
+      columns.set(`d:g${index}`, sides);
+      heights.set(`d:g${index}`, Math.max(...sides.flat().map((block) => block.top + block.lines)) * 20);
+      return sides.flat().map((block) => block.element);
+    });
+    change(project);
+    const saved = JSON.stringify(project);
+    const result = paginateMeasured(project, heights, { lineHeightPx: 20, contentHeightPx: capacity * 20, contentWidthPx: 600 }, columns);
+    assert.equal(JSON.stringify(project), saved, '分页不可写回正文');
+    const blank = result.pages.map((page) => capacity - page.items.reduce((sum, piece) => sum + (piece.skipLines ? 0 : piece.spaceBefore) + piece.lines + (piece.contd ? 1 : 0) + (piece.more ? 1 : 0), 0));
+    assert.ok(blank.every((lines) => lines > -1e-6), `页高预算溢出：${blank}`);
+    // 逐组核对：两栏各自一行不少、一行不重，翻过页左右仍然对齐；断开的地方都读得下去。
+    for (const [key, sides] of columns) {
+      const pieces = result.pages.flatMap((page, index) => page.items.filter((piece) => piece.key.startsWith(`${key}#`)).map((piece) => ({ ...piece, page: index })));
+      const ends = sides.map((blocks) => Math.max(0, ...blocks.map((block) => block.top + block.lines)));
+      const windowsOf = (piece) => piece.columns ?? ends.map((to) => ({ from: 0, to }));
+      let done = [0, 0];
+      let resume = 0;
+      for (const piece of pieces) {
+        const windows = windowsOf(piece);
+        assert.deepEqual(windows.map((window) => window.from), done, '两栏各自从上一页断开的地方接着排，不漏也不重');
+        assert.ok(Math.abs(piece.skipLines - resume) < 1e-6, '下一页从先断的那一栏接着排，原来并排的两行仍然并排');
+        done = windows.map((window) => window.to);
+        assert.ok(Math.abs(piece.skipLines + piece.lines - Math.max(...done)) < 1e-6, '占的行数就是露得更低的那一栏');
+        resume = Math.min(...done.filter((line, side) => line < ends[side] - 1e-6));
+        sides.forEach((blocks, side) => {
+          const { from, to } = windows[side];
+          const rest = blocks.find((block) => block.top + block.lines > to + 1e-6);
+          if (!rest) return; // 这一栏已经写完
+          const shown = blocks.filter((block) => block.top < to - 1e-6 && block.top + block.lines > from + 1e-6);
+          assert.ok(shown.length, '还没写完的一栏，这一页要露出字来');
+          if (shown.at(-1) !== rest) assert.ok(!['character', 'parenthetical', 'scene_heading', 'act', 'shot'].includes(shown.at(-1).element.type), `${shown.at(-1).element.type} 不能单独留在页底`);
+          else {
+            const into = to - rest.top;
+            assert.ok(Math.abs(into - Math.round(into)) < 1e-6, '不能把一行字切成两半');
+            assert.ok(to - Math.max(from, rest.top) > 2 - 1e-6 && rest.top + rest.lines - to > 2 - 1e-6, '一段话从中间断开，两页各至少两行');
+          }
+        });
+      }
+      assert.equal(resume, Infinity, '双列所有行均须保留');
+      sides.forEach((blocks, side) => blocks.forEach((block) => {
+        const first = pieces.find((piece) => windowsOf(piece)[side].to > block.top + 1e-6);
+        assert.equal(result.pageOf[block.element.id], first.page, '每一段的页码是它第一行所在的页，不是整组开头那一页');
+      }));
+    }
+    result.pages.slice(0, -1).forEach((page, index) => {
+      const last = page.items.at(-1);
+      if (last.kind === 'single' && last.elements[0].type === 'scene_heading') assert.ok(!result.pages[index + 1].items[0].key.startsWith('d:'), '场次标题不能和后面的双列分在两页');
+    });
+    scenarios += 1;
+    return { ...result, blank };
+  };
+  const speech = (lines) => [['character', 1], ['dialogue', lines]];
+  const pageCount = (outcome) => outcome.pages.length;
+
+  // 用户报告（2026-12-29）：分屏那场每页底部空着两三成。四个原因逐个守住。
+  const nine = { left: [...speech(2), ...speech(3)], right: [['action', 8]] };
+  assert.equal(pageCount(pageOfDual([nine, nine, nine, nine])), 1, '段前空行已经在双列量到的高度里，不能再算一遍：四组各 9 行正好放满 36 行');
+  assert.deepEqual(pageOfDual([nine, nine, nine, nine, nine]).blank.slice(0, 1), [0], '一组双列本身是完整的，不必再给下一组预留几行');
+  const splitScreen = Array.from({ length: 24 }, (_, i) => ({
+    left: Array.from({ length: 1 + i % 3 }, (__, n) => speech(1 + (i + n) % 3)).flat(),
+    right: [['action', 2 + (i * 5) % 7], ...(i % 2 ? speech(1 + i % 2) : [])],
+  }));
+  const screen = pageOfDual([['scene_heading', 1], ...splitScreen]);
+  assert.ok(Math.max(...screen.blank.slice(0, -1)) <= 4, `分屏页底不能空出一大块，实际各页空：${screen.blank}`);
+  const tall = { left: Array.from({ length: 5 }, () => speech(3)).flat(), right: [['action', 9], ['action', 12], ...speech(2)] };
+  const tallRows = pageOfDual([['action', 11], tall, tall, tall]);
+  assert.ok(Math.max(...tallRows.blank.slice(0, -1)) <= 4, `高的双列放不下时接着排到下一页，不整组挪走，实际各页空：${tallRows.blank}`);
+
+  // 能不拆就不拆：同时说的短对白挪到下一页，页底只空出它那几行。
+  const chorus = pageOfDual([['action', 30], { left: speech(3), right: speech(4) }]);
+  assert.deepEqual([pageCount(chorus), chorus.blank[0], chorus.pages[1].items.length], [2, 5, 1], '同时说的短对白不拆开');
+  const three = pageOfDual([['action', 32], { left: [...speech(1), ...speech(5)], right: [['action', 1], ['action', 9]] }]);
+  assert.deepEqual([three.blank[0], three.pages[1].items[0].skipLines], [3, 0], '页底只差三行时整组挪走，不为三行拆开一组');
+  const monologues = pageOfDual([['action', 14], { left: speech(24), right: speech(28) }]);
+  assert.deepEqual([pageCount(monologues), monologues.blank[0]], [2, 0], '长对白整组挪走会空出半页，这时才从话中间断开');
+  const between = pageOfDual([['action', 18], { left: [...speech(5), ...speech(9)], right: [['action', 6], ['action', 12]] }]);
+  assert.deepEqual([between.pages[0].items[1].columns.map((column) => column.to), between.blank[0]], [[16, 16], 1], '放得下 17 行，但那样左栏只剩一行翻过去，所以往上收一行；右栏跟着断在同一行');
+
+  const pause = pageOfDual([['action', 26], { left: [...speech(3), ...speech(8)], right: [['action', 4], ['action', 9]] }]);
+  assert.deepEqual([pause.pages[1].items[0].skipLines, pause.blank[0]], [6, 3], '往上三行就是两段之间，不从话中间断开');
+  const angle = pageOfDual([['action', 23], { left: [['action', 9], ['shot', 1], ['action', 9]], right: [['action', 20]] }]);
+  assert.deepEqual([angle.pages[0].items[1].columns.map((column) => column.to), angle.blank[0]], [[11, 11], 1], '栏里的镜头行也要带着后文，不能单独留在页底');
+  const late = pageOfDual([['general', 29], { left: [...speech(1), ...speech(1), ...speech(6)], right: [['action', 9]] }], { before: { action: 6 } });
+  assert.equal(late.pages[1].items[0].skipLines, 0, '右栏一行都还没露出来，不能只留左栏在页底');
+
+  // 场次标题跟着双列走：双列在这一页放不出像样的一截，标题一起挪走。
+  const stranded = pageOfDual([['action', 30], ['scene_heading', 1], { left: speech(6), right: speech(6) }]);
+  assert.deepEqual([stranded.pageOf.p1, stranded.pageOf['p2-left-0']], [1, 1], '标题和双列同页');
+  const opened = pageOfDual([['action', 20], ['scene_heading', 1], tall]);
+  assert.deepEqual([opened.pageOf.p1, opened.pageOf['p2-left-0'], opened.blank[0] <= 4], [0, 0, true], '后面的双列能放出一截，标题就不必挪走');
+  pageOfDual([['scene_heading', 1], { left: [['dialogue', 70]], right: speech(80) }]);
+
+  // 两栏各断在自己读得下去的地方：先断的那一栏决定下一页从哪里接着排，写完的一栏不再占地方。
+  const apart = pageOfDual([['action', 25], { left: [...speech(5), ['character', 1], ['parenthetical', 1], ['dialogue', 3]], right: [['character', 1], ['parenthetical', 1], ['dialogue', 1], ...speech(3)] }]);
+  assert.deepEqual([apart.pages[1].items[0].skipLines, apart.pages[0].items[1].columns, apart.pages[1].items[0].columns],
+    [8, [{ from: 0, to: 8 }, { from: 0, to: 9 }], [{ from: 8, to: 13 }, { from: 9, to: 9 }]], '同一行断不开时，左栏断在两段之间，右栏排完');
+  const alone = pageOfDual([['action', 21], { left: [...speech(8), ...speech(8), ...speech(8)], right: [] }]);
+  assert.deepEqual([pageCount(alone), alone.blank[0]], [2, 3], '只剩一栏有字，也照样接着排');
+
+  // 段前空行带半行时，两栏的字对不齐：各自断在不切字的地方。
+  const uneven = pageOfDual([['action', 14], { left: Array.from({ length: 6 }, () => speech(3)).flat(), right: Array.from({ length: 4 }, () => ['action', 5]) }], { before: { character: 1.5 } });
+  assert.ok(uneven.pages.length === 2 && uneven.blank[0] <= 6, `半行空白时仍能接着排，实际各页空：${uneven.blank}`);
+  const sliced = pageOfDual([['action', 14], { left: speech(30), right: [['action', 32]] }], { before: { character: 1.5 } });
+  assert.deepEqual([sliced.pages[0].items[1].columns.map((column) => column.to), sliced.blank[0]], [[20.5, 21], 0], '两栏差半行，就各差半行断开，不把字切成两半');
+
+  // 修订色只染改过的那一段所在的页；锁页后原来的起头段落仍各自另起一页，多出来的才是续页。
+  const revised = pageOfDual([['action', 11], tall], { change: (project) => {
+    project.revisions = [{ id: 'blue', color: '#cfe4ff' }];
+    project.elements.at(-1).rev = 'blue';
+  } });
+  assert.deepEqual(revised.pages.map((page) => page.revColor), [null, 'blue'], '这一组跨两页，只有后一页改过');
+  const lockedRows = pageOfDual([nine, nine, nine, nine], { change: (project) => {
+    project.pageLock = { lockedAt: 1, pages: [{ id: 'p0-left-0', label: '1' }, { id: 'p2-left-0', label: '2' }] };
+  } });
+  assert.deepEqual(lockedRows.pages.map((page) => [page.label, page.items.length]), [['1', 2], ['2', 2]], '锁页以后按锁定的位置换页，不因新规则往前拉');
+
+  // 随机双列：上面逐组的核对对任何组合都成立。
+  let seed = 20261229;
+  const random = (max) => { seed = (seed * 48271) % 2147483647; return seed % max; };
+  for (let round = 0; round < 400; round += 1) {
+    const capacity = 12 + random(40);
+    const column = () => Array.from({ length: 1 + random(4) }, () => random(3) ? [['character', 1], ...(random(4) ? [] : [['parenthetical', 1]]), ['dialogue', 1 + random(9)]] : [...(random(4) ? [] : [['shot', 1]]), ['action', 1 + random(9)]]).flat();
+    const items = Array.from({ length: 3 + random(8) }, () => random(5) ? { left: column(), right: column() } : random(2) ? ['action', 1 + random(6)] : ['scene_heading', 1]);
+    pageOfDual(items, { capacity });
+  }
+
   for (const capacity of [1, 2, 3, 4, 7, 10, 45]) {
     for (const margin of [0, 0.5, 1, 3, 20]) {
       for (const type of ['action', 'dialogue']) {

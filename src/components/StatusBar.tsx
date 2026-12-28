@@ -1,19 +1,20 @@
-import { useDeferredValue, useMemo } from 'react';
+import { memo, useDeferredValue, useMemo } from 'react';
 import { useStore } from '../store/store';
 import { computeStats } from '../model/stats';
 import { ELEMENT_META } from '../model/elements';
 import { useRecoveryStatus } from '../app/recoveryStatus';
 
-function RecoveryIndicator() {
+/** 只跟恢复状态走，不随每次按键重画；本地化时间格式很慢，只在时间变了才重算。 */
+const RecoveryIndicator = memo(function RecoveryIndicator() {
   const { phase, lastSuccess, error } = useRecoveryStatus();
-  const time = lastSuccess ? new Date(lastSuccess).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null;
+  const time = useMemo(() => lastSuccess ? new Date(lastSuccess).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null, [lastSuccess]);
   const label = phase === 'error' ? '恢复点失败' : phase === 'saved' ? `恢复点 ${time}` : phase === 'pending' ? '恢复点待更新' : '恢复点尚未建立';
   return <span className={`statusbar__recovery${phase === 'error' ? ' is-error' : ''}`}
     role={phase === 'error' ? 'alert' : undefined}
     title={error ?? `${time ? `最近自动恢复点：${time}。` : ''}自动恢复点不等于工程文件已保存；请用保存/另存为写入 .zhsp。`}>
     {label}
   </span>;
-}
+});
 
 /**
  * 底部状态栏：仅保留「写作统计 + 当前元素类型 + 修订模式 + 缩放」，
@@ -45,7 +46,7 @@ export function StatusBar() {
       <span>{stats.characterCount} 人</span>
       <div className="spacer" />
       <RecoveryIndicator />
-      {activeType ? <span className="statusbar__type">{ELEMENT_META[activeType].label}</span> : null}
+      <span className="statusbar__type">{activeType ? ELEMENT_META[activeType].label : ''}</span>
       {project.settings.revisionMode ? <span className="badge">修订模式</span> : null}
       {project.sceneLock ? <span className="badge" title="拍摄稿：场号已锁定，新插入的场编成 5A、5B。在「文件」菜单里解除。">场号已锁定</span> : null}
       {project.pageLock ? <span className="badge" title="拍摄稿：页码已锁定，加长的内容编成 12A、12B 页。在「文件」菜单里解除。">页码已锁定</span> : null}

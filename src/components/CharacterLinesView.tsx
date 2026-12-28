@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
+import { useContentFade } from '../hooks/useContentFade';
 import type { ScriptElement } from '../model/types';
 import { buildCharacterLineIndex, captureCharacterSceneAnchor, type CharacterLineCharacter, type CharacterOccurrence } from '../model/characterLines';
 import { captureSceneAnchor, captureTextAnchor, type Annotation, type AnnotationAnchor } from '../model/annotations';
@@ -135,6 +136,7 @@ function CharacterLinesSession({ onLocate, onReturnToWriting, epoch }: Character
   const renderedItems = chunks[page] || [];
   const markedIds = useMemo(() => new Set(currentEvidence.flatMap(item => item.classification === 'irrelevant' ? [] : [item.elementId, ...item.dialogueElementIds])), [currentEvidence]);
   const [sceneListLimit, setSceneListLimit] = useState(100);
+  useContentFade(readRoot, `${selected?.id}:${currentScene?.headingId}:${mode}:${page}`);
   const search = useMemo(() => {
     if (!query) return { hits: [] as SearchHit[], capped: false };
     const hits: SearchHit[] = [];

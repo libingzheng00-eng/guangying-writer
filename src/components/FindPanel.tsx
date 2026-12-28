@@ -1,11 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { searchScript } from '../model/search';
 import { makeTextRange } from '../utils/dom';
 import { ELEMENT_META } from '../model/elements';
+import { glideScroll, leaveCopyOf } from '../utils/motion';
 
-/** Search highlights are browser paint only. Replace is an explicit, single-undo store transaction. */
-export function FindPanel({ request, onClose }: { request: number; onClose: () => void }) {
+const scriptBlocks = () => Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable'));
+
+/** 给一组文字范围上底色，返回清除函数；浏览器不支持时什么也不做。 */
+function paintHighlight(name: string, ranges: Range[]): (() => void) | undefined {
+  const registry = (window.CSS as typeof CSS & { highlights?: Map<string, unknown> })?.highlights;
+  const HighlightClass = (window as unknown as { Highlight?: new (...ranges: Range[]) => { priority: number } }).Highlight;
+  if (!registry || !HighlightClass) return undefined;
+  const highlight = new HighlightClass(...ranges);
+  // 当前这一处始终盖在“全部命中”的底色之上，与两者谁后登记无关。
+  if (name === 'script-find-current') highlight.priority = 1;
+  registry.set(name, highlight);
+  return () => { if (registry.get(name) === highlight) registry.delete(name); };
+}
+
+/**
+ * Search highlights are browser paint only. Replace is an explicit, single-undo store transaction.
+ * 从别的视图按查找时，面板先出来接住输入；scriptReady 变为 true（正文已换上来）后再给正文上底色。
+ */
+export function FindPanel({ request, scriptReady = true, onClose }: { request: number; scriptReady?: boolean; onClose: () => void }) {
   const elements = useStore(s => s.project.elements);
   const projectId = useStore(s => s.project.id);
   const exporting = useStore(s => s.pdfExportMode);
@@ -20,37 +38,38 @@ export function FindPanel({ request, onClose }: { request: number; onClose: () =
   const currentIndex = matches.length ? Math.min(index, matches.length - 1) : 0;
   const current = matches[currentIndex];
   useEffect(() => { input.current?.focus(); input.current?.select(); }, [request]);
+  useLayoutEffect(() => leaveCopyOf(panel.current!), []);
   useEffect(() => { setIndex(0); }, [query, caseSensitive, projectId]);
 
+  // 全部命中的底色只在结果变化时重画；换到下一处只移动当前这一处，长剧本里连按 Enter 才跟手。
   useEffect(() => {
-    const css = window.CSS as typeof CSS & { highlights?: Map<string, unknown> };
-    const HighlightClass = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    const cleanup = () => { css?.highlights?.delete('script-find'); css?.highlights?.delete('script-find-current'); };
-    if (exporting) { cleanup(); return; }
-    const nodes = new Map(Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable')).map(node => [node.dataset.id, node]));
-    const ranges = matches.slice(0, 2000).flatMap(match => {
+    if (exporting || !scriptReady) return;
+    const nodes = new Map(scriptBlocks().map(node => [node.dataset.id, node]));
+    return paintHighlight('script-find', matches.slice(0, 2000).flatMap(match => {
       const node = nodes.get(match.elementId);
       return node ? [makeTextRange(node, match.start, match.end)] : [];
-    });
-    if (HighlightClass && css?.highlights) {
-      css.highlights.set('script-find', new HighlightClass(...ranges));
-      const node = current && nodes.get(current.elementId);
-      css.highlights.set('script-find-current', new HighlightClass(...(node ? [makeTextRange(node, current.start, current.end)] : [])));
-    }
-    return cleanup;
-  }, [matches, current, exporting]);
+    }));
+  }, [matches, exporting, scriptReady]);
+  useEffect(() => {
+    if (exporting || !scriptReady) return;
+    const node = current && scriptBlocks().find(item => item.dataset.id === current.elementId);
+    return paintHighlight('script-find-current', node ? [makeTextRange(node, current.start, current.end)] : []);
+  }, [current, exporting, scriptReady]);
 
   // Scroll the match itself, including a hit in the middle of a long paragraph.
   // While the author is typing in the script, do not steal their focus or scrolling.
   useEffect(() => {
-    if (!current || exporting || !panel.current?.contains(document.activeElement)) return;
-    const node = Array.from(document.querySelectorAll<HTMLElement>('.script-flow .sc-el--editable')).find(node => node.dataset.id === current.elementId);
+    if (!current || exporting || !scriptReady || !panel.current?.contains(document.activeElement)) return;
+    const node = scriptBlocks().find(item => item.dataset.id === current.elementId);
     const editor = document.querySelector<HTMLElement>('.editor');
     if (!node || !editor) return;
     const rect = makeTextRange(node, current.start, current.end).getBoundingClientRect();
     const viewport = editor.getBoundingClientRect();
-    editor.scrollTop += rect.top - viewport.top - editor.clientHeight / 2;
-  }, [current, exporting]);
+    // 已经在画面中间一带就不动稿纸，只移动高亮；连着找下一处时眼睛不用重新找位置。
+    const offset = rect.top - viewport.top;
+    if (rect.height && offset > editor.clientHeight * .2 && offset < editor.clientHeight * .8) return;
+    glideScroll(editor, editor.scrollTop + offset - editor.clientHeight / 2);
+  }, [current, exporting, scriptReady]);
   const move = (direction: number) => setIndex(matches.length ? (currentIndex + direction + matches.length) % matches.length : 0);
   const close = () => {
     if (current) useStore.getState().requestFocus(current.elementId, current.start);

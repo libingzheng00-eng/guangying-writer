@@ -1,11 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/store';
 import { deriveScenes } from '../model/project';
 import { ELEMENT_META } from '../model/elements';
-import { plain } from '../utils/text';
+import { plainOf } from '../model/textCache';
+import type { ScriptElement } from '../model/types';
+import { useContentFade } from '../hooks/useContentFade';
 import { TRANSLATION_LANGUAGES, isTranslatable, translationProgress, translationState, type TranslationLanguage } from '../model/translation';
 
 type Filter = 'all' | 'missing' | 'stale';
+/** 每组多少行。只有画面附近的组才真正画出来，几千行的剧本切进来、滚动、切走都不卡。 */
+const GROUP_SIZE = 40;
+const ESTIMATED_ROW_PX = 66;
 
 /**
  * 双语对照：左边原文只读，右边写译文，一段一行对齐。
@@ -18,11 +23,21 @@ export function BilingualView() {
   const [lang, setLang] = useState<TranslationLanguage>(shown || 'ja');
   const [filter, setFilter] = useState<Filter>('all');
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  // 正在写的那一行。「只看未译」时，写下第一个字这行就算已译了；光标离开之前必须留着，不能写到一半消失。
+  const [editing, setEditing] = useState<string | null>(null);
   const sceneNo = useMemo(() => new Map(deriveScenes(project).map((scene) => [scene.elementId, scene.number])), [project]);
-  const rows = project.elements.filter(isTranslatable);
-  const progress = translationProgress(project.elements, lang);
-  const visible = filter === 'all' ? rows : rows.filter((el) => translationState(el, lang) === filter);
+  const rows = useMemo(() => project.elements.filter(isTranslatable), [project.elements]);
+  const progress = useMemo(() => translationProgress(project.elements, lang), [project.elements, lang]);
+  // 按在全部段落里的位置分组：筛选时少掉一行，后面的行不会换组，正在写的输入框不会被重建。
+  const groups = useMemo(() => {
+    const out: ScriptElement[][] = [];
+    for (let i = 0; i < rows.length; i += GROUP_SIZE) out.push(rows.slice(i, i + GROUP_SIZE));
+    return out;
+  }, [rows]);
+  const visibleCount = filter === 'all' ? progress.total : progress[filter];
   const store = useStore.getState;
+  const list = useRef<HTMLDivElement>(null);
+  useContentFade(list, `${lang}:${filter}`);
 
   return (
     <div className="bilingual">
@@ -51,43 +66,87 @@ export function BilingualView() {
         <button className={`btn btn--ghost${glossaryOpen ? ' is-active' : ''}`} aria-pressed={glossaryOpen} onClick={() => setGlossaryOpen((open) => !open)}>译名表</button>
       </div>
       <div className="bilingual__body">
-        <div className="bilingual__list" role="list" aria-label="原文与译文">
+        <div ref={list} className="bilingual__list" role="list" aria-label="原文与译文"
+          onFocus={(event) => setEditing((event.target as HTMLElement).closest<HTMLElement>('.bilingual__row')?.dataset.id ?? null)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEditing(null); }}>
           <div className="bilingual__head" aria-hidden="true"><span>原文</span><span>{TRANSLATION_LANGUAGES.find((item) => item.code === lang)?.label}译文</span></div>
-          {visible.length ? visible.map((el) => {
-            const state = translationState(el, lang);
-            const number = el.type === 'scene_heading' ? sceneNo.get(el.id) : undefined;
-            return (
-              <div key={el.id} className={`bilingual__row bilingual__row--${el.type} is-${state}`} role="listitem" data-id={el.id}>
-                <div className="bilingual__source">
-                  <span className="bilingual__type">{number ? `${number} · ` : ''}{ELEMENT_META[el.type].short}</span>
-                  <div className="bilingual__source-text">{plain(el.text)}</div>
-                </div>
-                <div className="bilingual__target">
-                  <textarea
-                    aria-label={`${ELEMENT_META[el.type].short}译文`}
-                    data-native-edit-history
-                    value={el.tr?.[lang]?.text || ''}
-                    placeholder="（未翻译）"
-                    spellCheck={false}
-                    onChange={(event) => store().setTranslation(el.id, lang, event.target.value)}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  />
-                  {state === 'stale' ? (
-                    <div className="bilingual__stale">
-                      原文已改，待复查
-                      <button tabIndex={-1} onClick={() => store().markTranslationReviewed(el.id, lang)}>已复查</button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            );
-          }) : <div className="bilingual__empty">{rows.length ? '没有符合条件的段落。' : '剧本里还没有可以翻译的段落。'}</div>}
+          {groups.map((group, index) => <BilingualGroup key={index} rows={group} lang={lang} filter={filter}
+            editing={filter === 'all' ? null : editing} sceneNo={sceneNo} initiallyNear={index < 2} />)}
+          {visibleCount || (filter !== 'all' && editing) ? null : <div className="bilingual__empty">{rows.length ? '没有符合条件的段落。' : '剧本里还没有可以翻译的段落。'}</div>}
         </div>
         {glossaryOpen ? <GlossaryPanel lang={lang} /> : null}
       </div>
     </div>
   );
 }
+
+interface BilingualGroupProps {
+  rows: readonly ScriptElement[];
+  lang: TranslationLanguage;
+  filter: Filter;
+  editing: string | null;
+  sceneNo: ReadonlyMap<string, string>;
+  initiallyNear: boolean;
+}
+
+/** 一组行。离画面远的时候只留一块同样高的空位；正在写的那一组不会撤掉。 */
+const BilingualGroup = memo(function BilingualGroup({ rows, lang, filter, editing, sceneNo, initiallyNear }: BilingualGroupProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(initiallyNear || typeof IntersectionObserver === 'undefined');
+  const shape = `${lang}:${filter}:${rows.length}`;
+  const measured = useRef<{ shape: string; height: number } | null>(null);
+  const latestShape = useRef(shape);
+  latestShape.current = shape;
+  const shown = filter === 'all' ? rows : rows.filter((el) => el.id === editing || translationState(el, lang) === filter);
+  useEffect(() => {
+    const node = root.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry.isIntersecting && node.contains(document.activeElement)) return;
+      if (!entry.isIntersecting && node.childElementCount) measured.current = { shape: latestShape.current, height: entry.boundingClientRect.height };
+      setNear(entry.isIntersecting);
+    }, { root: node.closest('.bilingual__list'), rootMargin: '1200px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={root} role="presentation" style={near ? undefined : { height: measured.current?.shape === shape ? measured.current.height : shown.length * ESTIMATED_ROW_PX }}>
+      {near ? shown.map((el) => <BilingualRow key={el.id} el={el} lang={lang} number={el.type === 'scene_heading' ? sceneNo.get(el.id) : undefined} />) : null}
+    </div>
+  );
+}, (a, b) => a.lang === b.lang && a.filter === b.filter && a.editing === b.editing && a.initiallyNear === b.initiallyNear &&
+  a.rows.length === b.rows.length && a.rows.every((el, i) => el === b.rows[i] && a.sceneNo.get(el.id) === b.sceneNo.get(el.id)));
+
+/** 一段原文和它的译文。只在这一段、语言或场号变了才重画，写译文时其余几千行不动。 */
+const BilingualRow = memo(function BilingualRow({ el, lang, number }: { el: ScriptElement; lang: TranslationLanguage; number?: string }) {
+  const state = translationState(el, lang);
+  return (
+    <div className={`bilingual__row bilingual__row--${el.type} is-${state}`} role="listitem" data-id={el.id}>
+      <div className="bilingual__source">
+        <span className="bilingual__type">{number ? `${number} · ` : ''}{ELEMENT_META[el.type].short}</span>
+        <div className="bilingual__source-text">{plainOf(el)}</div>
+      </div>
+      <div className="bilingual__target">
+        <textarea
+          aria-label={`${ELEMENT_META[el.type].short}译文`}
+          data-native-edit-history
+          value={el.tr?.[lang]?.text || ''}
+          placeholder="（未翻译）"
+          spellCheck={false}
+          onChange={(event) => useStore.getState().setTranslation(el.id, lang, event.target.value)}
+          onKeyDown={(event) => event.stopPropagation()}
+        />
+        {state === 'stale' ? (
+          <div className="bilingual__stale">
+            原文已改，待复查
+            <button tabIndex={-1} onClick={() => useStore.getState().markTranslationReviewed(el.id, lang)}>已复查</button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+});
 
 /** 人名、地名等固定译名：翻译技能会先填一份，作者可以在这里改。 */
 function GlossaryPanel({ lang }: { lang: TranslationLanguage }) {

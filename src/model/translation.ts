@@ -1,5 +1,6 @@
 import type { ScriptElement } from './types';
 import { plain } from '../utils/text';
+import { hashOf, plainOf } from './textCache';
 
 /*
  * 双语对照：译文按语言挂在每段上（element.tr[lang]），纯文本，不进分页正文、不改原文。
@@ -27,13 +28,13 @@ export function sourceHash(html: string): string {
 }
 
 /** 需要翻译的段落：备忘和省略的不算。 */
-export const isTranslatable = (el: ScriptElement) => el.type !== 'note' && !el.omit && plain(el.text).trim() !== '';
+export const isTranslatable = (el: ScriptElement) => el.type !== 'note' && !el.omit && plainOf(el).trim() !== '';
 
 export type TranslationState = 'missing' | 'stale' | 'done';
 export function translationState(el: ScriptElement, lang: string): TranslationState {
   const entry = el.tr?.[lang];
   if (!entry || !entry.text.trim()) return 'missing';
-  return entry.srcHash === sourceHash(el.text) ? 'done' : 'stale';
+  return entry.srcHash === hashOf(el, sourceHash) ? 'done' : 'stale';
 }
 
 export function translationProgress(elements: readonly ScriptElement[], lang: string) {

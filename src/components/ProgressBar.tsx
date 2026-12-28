@@ -4,12 +4,28 @@ import { usePagination } from '../hooks/PaginationProvider';
 import {
   computeSceneBands,
   sceneBandPercent,
+  readableSceneLabels,
   overPages as computeOverPages,
   writtenPagesExcludingTitle,
   type SceneBand,
 } from '../model/progress';
 import typewriterPointer from '../assets/typewriter-pointer.png';
 import { safeDisplayColor } from '../utils/displayValues';
+import type { ScriptElement } from '../model/types';
+
+/**
+ * 光标所在的页（从 1 开始）。刚起的一段要等停笔后才排版，备忘和省略的段落不排版：
+ * 都沿用它前面最近一段的页。否则每按一次回车，页码会闪成 0，打字机指针也会飞回开头再飞回来。
+ */
+function caretPageOf(elements: readonly ScriptElement[], pageOf: Record<string, number>, activeId: string | null): number {
+  if (!activeId) return 0;
+  if (pageOf[activeId] !== undefined) return pageOf[activeId] + 1;
+  for (let index = elements.findIndex((el) => el.id === activeId); index >= 0; index--) {
+    const page = pageOf[elements[index].id];
+    if (page !== undefined) return page + 1;
+  }
+  return 0;
+}
 
 export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
   const project = useStore((s) => s.project);
@@ -19,12 +35,14 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
   const { pageOf } = usePagination();
 
   const target = Math.max(0, project.targetPages || 0);
-  const caretPage = activeId && pageOf[activeId] !== undefined ? pageOf[activeId] + 1 : 0;
+  const caretPage = useMemo(() => caretPageOf(project.elements, pageOf, activeId), [project.elements, pageOf, activeId]);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const viewedPage = useViewedPage(rootRef, pageOf, activeId);
   // 当前页：光标所在段落还在画面里就用光标页，否则用画面中间正在看的那一页。
   const current = viewedPage || caretPage;
   const [editingTarget, setEditingTarget] = useState(false);
+  // 页码按全稿页数的位数留宽：滚过第 9 页、第 99 页时，右边的标尺和场景条不会整条挪一下。
+  const pageDigits = String(Math.max(pageCount, current)).length;
 
   // v3.3-scene-strips：按预计排版行数计算各场篇幅，占比条不写入项目数据。
   // 占比条跟随（延后的）正文：打字时先沿用上一版，空闲时再重算，不占用输入的那一帧。
@@ -36,9 +54,11 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
     bandProject.settings.autoNumberScenes,
   ]);
 
+  // 光标和正文一起延后：新起的段落还不在上一版正文里，单独用最新的光标会让当前场的标记闪掉一下。
+  const bandActiveId = useDeferredValue(activeId);
   const activeElementIndex = useMemo(
-    () => (activeId ? bandProject.elements.findIndex((e) => e.id === activeId) : -1),
-    [activeId, bandProject.elements],
+    () => (bandActiveId ? bandProject.elements.findIndex((e) => e.id === bandActiveId) : -1),
+    [bandActiveId, bandProject.elements],
   );
   const activeSceneIndex = sceneBands.findIndex(
     (s) => activeElementIndex >= s.start && activeElementIndex < s.end,
@@ -117,14 +137,22 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
     const inPage = els.filter((e) => pages[e.id] === page - 1 || pages[e.id] === page);
     // 简单实现：跳到页首第一个元素
     const cand = inPage[0] || els[0];
-    if (cand) requestFocus(cand.id, 'start');
+    // 这一页的开头停在画面顶上；只求“看得见”的话，往后跳时它会贴在画面最底下。
+    if (cand) requestFocus(cand.id, 'start', 'start');
   };
+
+  const [stripRef, stripWidth] = useSettledWidth();
+  const bandPercents = useMemo(() => sceneBands.map((scene) => sceneBandPercent(scene.pct, writtenPages, target)), [sceneBands, writtenPages, target]);
+  const labelShown = useMemo(
+    () => stripWidth ? readableSceneLabels(sceneBands.map((scene) => scene.number), bandPercents.map(({ renderPct }) => renderPct / 100 * stripWidth)) : null,
+    [sceneBands, bandPercents, stripWidth],
+  );
 
   // 场景按钮只随占比、页数、目标和当前场变化；打字时的即时渲染直接复用。
   const bandButtons = useMemo(() => (
     sceneBands.length
       ? sceneBands.map((scene, index) => {
-        const { targetPct, renderPct } = sceneBandPercent(scene.pct, writtenPages, target);
+        const { targetPct, renderPct } = bandPercents[index];
         const percentText = `${targetPct.toFixed(targetPct < 1 ? 1 : 0)}%`;
         const scaleLabel = target > 0 ? '占目标 ' : '占当前剧本 ';
         return (
@@ -138,14 +166,14 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
             aria-label={`第 ${scene.number} 场，${scaleLabel}${percentText}`}
             onClick={() => requestFocus(scene.elementId, 'start', 'start')}
           >
-            <span className="write-progress__scene-no">{scene.number}</span>
+            <span className="write-progress__scene-no" data-crowded={labelShown && !labelShown[index] ? '' : undefined}>{scene.number}</span>
           </button>
         );
       })
       : <span className="write-progress__scenes-empty">暂无场景</span>
     // requestFocus 是商店里的固定函数。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [sceneBands, writtenPages, target, activeSceneIndex]);
+  ), [sceneBands, bandPercents, labelShown, target, activeSceneIndex]);
 
   return (
     <div className="write-progress write-progress--typewriter" ref={rootRef}>
@@ -153,11 +181,13 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
         title="点击修改目标页数（0 = 关闭目标）" onClick={() => setEditingTarget(true)}
         onKeyDown={(event) => { if (!editingTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setEditingTarget(true); } }}>
         <div className="write-progress__value">
-          <strong>{current || 0}</strong>
+          <strong style={{ minWidth: `${pageDigits}ch` }}>{current || 0}</strong>
           <span className="write-progress__divider">/</span>
-          {editingTarget
-            ? <TargetInput value={target} onDone={(next) => { setEditingTarget(false); if (next !== null) useStore.getState().setTargetPages(next); }} />
-            : <span className="write-progress__target">{target > 0 ? target : '—'}</span>}
+          {/* 输入框盖在原来的数字上，不占位：点开、收起时标尺都不动。 */}
+          <span className="write-progress__target">
+            {target > 0 ? target : '—'}
+            {editingTarget ? <TargetInput value={target} onDone={(next) => { setEditingTarget(false); if (next !== null) useStore.getState().setTargetPages(next); }} /> : null}
+          </span>
         </div>
       </div>
 
@@ -205,6 +235,7 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
       </div>
 
       <div
+        ref={stripRef}
         className={'write-progress__scenes' + (overP > 0 ? ' is-over-target' : '')}
         role="list"
         aria-label={target > 0 ? '场景占目标页数比例' : '场景占当前剧本比例'}
@@ -224,6 +255,25 @@ export function ProgressBar({ onCollapse }: { onCollapse?: () => void }) {
       </button> : null}
     </div>
   );
+}
+
+/** 元素的宽度；窗口拖动、侧栏收放期间不逐帧更新，停下来再给出最后的宽度。 */
+function useSettledWidth(): [React.RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver !== 'function') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setWidth(node.clientWidth), 120);
+    });
+    observer.observe(node);
+    setWidth(node.clientWidth);
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, []);
+  return [ref, width];
 }
 
 /** 进度栏左侧页数框里的目标页数输入：Enter / 失焦生效，Esc 放弃。 */
@@ -259,13 +309,14 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
     if (!scroller) return;
     let frame = 0;
     // 段落节点列表只在正文变化后重新收集；滚动时不再每帧把几千个节点复制成数组。
-    let collected: { version: number; nodes: HTMLElement[] } | null = null;
+    let collected: { version: number; nodes: HTMLElement[]; byId: Map<string | undefined, HTMLElement> } | null = null;
     const blockNodes = () => {
       const version = useStore.getState().version;
       if (!collected || collected.version !== version || (collected.nodes.length && !collected.nodes[0].isConnected)) {
-        collected = { version, nodes: Array.from(scroller.querySelectorAll<HTMLElement>('.script-flow [data-id]')) };
+        const nodes = Array.from(scroller.querySelectorAll<HTMLElement>('.script-flow [data-id]'));
+        collected = { version, nodes, byId: new Map(nodes.map((node) => [node.dataset.id, node])) };
       }
-      return collected.nodes;
+      return collected;
     };
     const measure = () => {
       frame = 0;
@@ -273,8 +324,8 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
       const view = scroller.getBoundingClientRect();
       const top = view.top + (rootRef.current?.offsetHeight || 0), bottom = view.bottom;
       if (bottom <= top) return;
-      const nodes = blockNodes();
-      const caretNode = caret ? nodes.find((node) => node.dataset.id === caret) : undefined;
+      const { nodes, byId } = blockNodes();
+      const caretNode = caret ? byId.get(caret) : undefined;
       if (caretNode) {
         const box = caretNode.getBoundingClientRect();
         if (box.bottom > top && box.top < bottom) { setPage(0); return; }
@@ -285,8 +336,10 @@ function useViewedPage(rootRef: React.RefObject<HTMLDivElement>, pageOf: Record<
         const mid = (lo + hi) >> 1;
         if (nodes[mid].getBoundingClientRect().bottom >= middle) { hit = mid; hi = mid - 1; } else lo = mid + 1;
       }
-      const id = hit >= 0 ? nodes[hit].dataset.id : nodes[nodes.length - 1]?.dataset.id;
-      setPage(id && pages[id] !== undefined ? pages[id] + 1 : 0);
+      // 备忘、省略和刚写的段落没有页码：往前找最近一段有页码的，滚过它们时页码和指针不会跳回光标那一页。
+      let at = hit >= 0 ? hit : nodes.length - 1;
+      while (at >= 0 && pages[nodes[at].dataset.id!] === undefined) at--;
+      setPage(at >= 0 ? pages[nodes[at].dataset.id!] + 1 : 0);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     remeasure.current = schedule;

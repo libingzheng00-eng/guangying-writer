@@ -1,5 +1,5 @@
 import type { StoreApi } from 'zustand';
-import type { ScriptProject } from '../model/types';
+import type { ScriptElement, ScriptProject } from '../model/types';
 import { newElement } from '../model/project';
 import { captureTextAnchor, captureSceneAnchor, reconcileAnnotations, type AnnotationAnchor } from '../model/annotations';
 import { reconcileCharacterWorkspace } from '../model/characterLines';
@@ -82,6 +82,15 @@ export function projectChange(state: StoreState, next: ScriptProject, opts?: Mut
     past: shouldPush ? [...state.past, state.project].slice(-HISTORY_LIMIT) : state.past,
     future: history ? [] : state.future,
   };
+}
+
+/**
+ * 只动一两段的修改（回车、Tab、退格合并、写译文）：只换掉段落列表，其余段落、卡片、图片、设置都原样共用。
+ * 通用 mutate 要先把整部剧本复制一遍再逐段比对，长剧本上每次按键都要多等。
+ * 调用方必须传入新的段落列表，改动的段落换成新对象，不能改动原来的段落对象（撤销历史还在用它们）。
+ */
+export function elementsChange(state: StoreState, elements: ScriptElement[], extra?: Partial<ScriptProject>, opts?: MutateOptions) {
+  return projectChange(state, { ...state.project, ...extra, elements }, opts);
 }
 
 /** Validate before committing, including the document session captured by a modal. */

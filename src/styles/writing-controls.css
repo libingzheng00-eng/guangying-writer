@@ -3,18 +3,39 @@
   .app-shell[data-theme] .toolbar { flex-wrap: nowrap; }
   .app-shell[data-theme] .toolbar :is(button, select, .rev-label) { white-space: nowrap; flex-shrink: 0; }
   .app-shell[data-theme] .toolbar > .toolbar__group { flex-shrink: 0; }
-  .app-shell[data-theme] .toolbar .toolbar__document { min-width: 64px; flex: 0 1 160px; }
+  .app-shell[data-theme] .toolbar .toolbar__document { min-width: 64px; flex: 0 1 200px; }
   .app-shell[data-theme] .toolbar .doc-title { max-width: 100%; min-width: 0; flex-shrink: 1; }
+
+  /* 顶栏的宽度分档：窗口变窄时，先收紧视图按钮和「多选段落」的字，再把改稿、查找、设置、加场只留图标，
+     最后把视图按钮换成下拉。每一档都放得下，整个窗口不会横向滚动；开着修订模式时多一组颜色按钮，
+     同样三步各提早 120px。除文件名外每组宽度固定，所以切换视图时文件名和视图按钮从不移动。 */
+  .app-shell[data-theme] .toolbar {
+    --view-pad: 12px; --context-width: 342px;
+    --toggle-width: 102px; --toggle-label: 5em;
+    --tool-label: 3em; --tool-gap: 5px;
+  }
+  @media (max-width: 1520px) { .app-shell[data-theme] .toolbar { --view-pad: 9px; --toggle-width: 56px; --toggle-label: 0px; } }
+  @media (max-width: 1640px) { .app-shell[data-theme] .toolbar[data-revisions] { --view-pad: 9px; --toggle-width: 56px; --toggle-label: 0px; } }
+  @media (max-width: 1400px) { .app-shell[data-theme] .toolbar { --view-pad: 8px; --context-width: 316px; --tool-label: 0px; --tool-gap: 0px; } }
+  @media (max-width: 1520px) { .app-shell[data-theme] .toolbar[data-revisions] { --view-pad: 8px; --context-width: 316px; --tool-label: 0px; --tool-gap: 0px; } }
+
+  .app-shell[data-theme] .toolbar .segmented.toolbar__views button { padding-inline: var(--view-pad); }
+  .app-shell[data-theme] .toolbar .toolbar__labeled { gap: var(--tool-gap); }
+  .app-shell[data-theme] .toolbar .menu-wrap > .btn { gap: 5px; }
+  /* 收成 0 宽只是看不见，读屏仍能读到按钮的名字。 */
+  .app-shell[data-theme] .toolbar .toolbar__label { max-width: var(--tool-label); overflow: hidden; white-space: nowrap; font: inherit; color: inherit; }
   /* 宽度须容纳类型、B/I/U、分隔线、＋场、双列、省略；否则省略按钮会压到右侧「多选段落」的分隔线上。 */
-  .app-shell[data-theme] .toolbar .toolbar__context { width: 342px; gap: 5px; }
-  @media (max-width: 1279px) { .app-shell[data-theme] .toolbar .toolbar__context { width: 316px; } }
+  .app-shell[data-theme] .toolbar .toolbar__context { width: var(--context-width); gap: 5px; }
   .app-shell[data-theme] .toolbar .toolbar__context > .type-select { width: 110px; }
   .app-shell[data-theme] .toolbar .toolbar__context > .icon-btn { min-width: 27px; padding-inline: 5px; }
   .app-shell[data-theme] .toolbar .toolbar__view-select { display: none; }
-  .app-shell[data-theme] .toolbar .writing-select-toolbar--toggle { width: 91px; margin-left: 0; padding-left: 7px; border-left-color: var(--border); }
+  .app-shell[data-theme] .toolbar :is(.writing-select-toolbar--toggle, .toolbar__toggle-space) { width: var(--toggle-width); }
+  .app-shell[data-theme] .toolbar .writing-select-toolbar--toggle { margin-left: 0; padding-left: 7px; border-left-color: var(--border); }
+  .app-shell[data-theme] .toolbar .writing-select-toolbar--toggle .ui-icon { margin-right: min(var(--toggle-label), 5px); }
+  .app-shell[data-theme] .toolbar .writing-select-toolbar--toggle .toolbar__label { max-width: var(--toggle-label); }
   .app-shell[data-theme] .toolbar .writing-select-toolbar--actions { margin: 0; padding: 0; border: 0; width: 100%; gap: 5px; }
   .app-shell[data-theme] .toolbar .writing-select-toolbar__count { display: inline-block; width: 78px; overflow: hidden; text-overflow: ellipsis; }
-  .app-shell[data-theme] .toolbar .toolbar__revisions { max-width: 112px; overflow-x: auto; scrollbar-width: thin; }
+  .app-shell[data-theme] .toolbar .toolbar__revisions { width: 112px; overflow-x: auto; scrollbar-width: thin; }
   .app-shell[data-theme] .toolbar .toolbar__file-actions { gap: 4px; }
   .app-shell[data-theme] .toolbar .toolbar__file-actions > .btn { padding-inline: 9px; }
   .app-shell[data-theme] .toolbar .menu { max-height: calc(100vh - var(--toolbar-h) - 16px); overflow-y: auto; }
@@ -22,14 +43,17 @@
   .app-shell[data-theme] .toolbar .spacer { min-width: 0; }
 
   /* 窄窗切换同一组视图，不裁切右侧文件菜单，不改变顶栏高度。 */
-  @media (max-width: 1250px) {
+  @media (max-width: 1270px) {
     .app-shell[data-theme] .toolbar .toolbar__views { display: none; }
     .app-shell[data-theme] .toolbar .toolbar__view-select { display: block; width: 88px; }
-    .app-shell[data-theme] .toolbar .toolbar__document { flex-basis: 140px; }
-    .app-shell[data-theme] .toolbar .toolbar__revisions { max-width: 76px; }
   }
+  @media (max-width: 1390px) {
+    .app-shell[data-theme] .toolbar[data-revisions] .toolbar__views { display: none; }
+    .app-shell[data-theme] .toolbar[data-revisions] .toolbar__view-select { display: block; width: 88px; }
+    .app-shell[data-theme] .toolbar .toolbar__revisions { width: 76px; }
+  }
+  @media (max-width: 1100px) { .app-shell[data-theme] .toolbar .toolbar__revisions { width: 52px; } }
   @media (max-width: 900px) {
     .app-shell[data-theme] .toolbar { gap: 4px; padding-left: 8px; padding-right: 8px; }
-    .app-shell[data-theme] .toolbar .toolbar__document { flex-basis: 90px; }
   }
 }

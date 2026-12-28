@@ -1,6 +1,7 @@
 import type { ElementType, ScriptElement, ScriptProject } from './types';
 import { isDialogueType } from './elements';
 import { plain } from '../utils/text';
+import { cueNameOf } from './textCache';
 
 /**
  * Tab / Shift+Tab 的元素类型循环（参考 Final Draft 主线 + v1.2.9 实测）
@@ -162,8 +163,13 @@ export function recognizeType(line: string): ElementType | null {
  * 给定一个对白元素 id，反向查最近的人物名（在遇到场次标题前截止）。
  * 找不到返回 null（不会抛）。
  */
-export function characterForDialogue(project: { elements: ScriptElement[] }, dialogueId: string): string | null {
-  const idx = project.elements.findIndex((e) => e.id === dialogueId);
+export function characterForDialogue(
+  project: { elements: ScriptElement[] },
+  dialogueId: string,
+  /** 整部剧本分页时要逐页反查；调用方先按 ID 记好位置，就不必每页从头找一遍。 */
+  firstIndexById?: ReadonlyMap<string, number>,
+): string | null {
+  const idx = firstIndexById ? firstIndexById.get(dialogueId) ?? -1 : project.elements.findIndex((e) => e.id === dialogueId);
   if (idx < 0) return null;
   for (let i = idx; i >= 0; i -= 1) {
     const el = project.elements[i];
@@ -184,8 +190,9 @@ export function contdLabelFor(
   item: { elements: ScriptElement[] },
   project: ScriptProject,
   prevChar: string | null,
+  firstIndexById?: ReadonlyMap<string, number>,
 ): string {
-  const name = characterForDialogue(project, item.elements[0].id);
+  const name = characterForDialogue(project, item.elements[0].id, firstIndexById);
   if (name && prevChar && name === prevChar) {
     return `${name}${project.settings.contdText}`;
   }
@@ -261,9 +268,8 @@ export function deriveWritingElements(elements: ScriptElement[]): WritingElement
       return;
     }
     if (element.type !== 'character') return;
-    const text = String(element.text == null ? '' : element.text);
-    const name = plain(text).replace(/[（(][^）)]*[）)]/g, '').replace(/[:：]\s*$/, '').trim();
-    if (firstOccurrence && !element.dual && !/CONT\s*['’]?\s*D\)?/i.test(text) && name &&
+    const { name, written } = cueNameOf(element);
+    if (firstOccurrence && !element.dual && !written && name &&
         previous && index - previous.index <= 60 && previous.name === name) {
       contdCharacters.add(element);
     }

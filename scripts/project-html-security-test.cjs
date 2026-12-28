@@ -177,6 +177,10 @@ const clone = value => JSON.parse(JSON.stringify(value));
   check('save/reopen preserves clean HTML and all legacy metadata', api.parseProject(api.serializeProject(parsed)), parsed);
   const absentText = clone(project); delete absentText.elements[0].text;
   check('old missing text remains an empty paragraph', api.parseProject(JSON.stringify(absentText)).elements[0].text, '');
+  // parse5 before 8.1.1 threw on two consecutive low surrogates (GHSA-wp8c-jm64-5g84),
+  // so one styled paragraph with broken characters kept the whole project from opening.
+  const surrogates = clone(project); surrogates.elements[0].text = '<b style="color: red">红字</b>坏字\udc00\udc00后面';
+  check('consecutive broken characters beside styled text do not block opening', api.parseProject(JSON.stringify(surrogates)).elements[0].text, '<b>红字</b>坏字\udc00\udc00后面');
   for (const value of [42, {}, [], false]) {
     const broken = clone(project); broken.elements[0].text = value;
     assert.throws(() => api.parseProject(JSON.stringify(broken)), /工程正文格式不正确/); checks++;
