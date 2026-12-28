@@ -46,6 +46,7 @@ const suites = [
   'forward-compat-test.cjs',
   'history-test.cjs',
   'input-performance-test.cjs',
+  'smooth-editing-test.cjs',
   'pagination-safety-test.cjs',
   'pdf-transport-test.cjs',
   'pdf-snapshot-test.cjs',

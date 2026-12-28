@@ -10,7 +10,8 @@
  * 与原来的 JSON 复制保持同样的判断：值为 undefined 的键视同不存在，NaN 与 NaN 相等。
  * 调用者拿到的草稿是全新的对象，可以随意修改；已提交的快照永远不会被改动。
  * keepUnchanged 只改写 draftCopy 造出来的草稿对象；修改函数从别处放进来的对象
- * （例如改稿库里的旧段落）只比较、不改写。
+ * （例如改稿库里的旧段落）只比较、不改写。用 filter、slice 换上来的新列表也不改写，
+ * 但会另抄一份，把里面没变的段落换回原来的对象。
  */
 
 type Plain = Record<string, unknown>;
@@ -114,7 +115,7 @@ function shareObject(prev: Plain, next: Plain): Plain {
       // 别处放进来的对象不改写；它已经不同于 prev，原样留用即可。
       if (!writable) return next;
     }
-    if (kept !== value) assign(next, key, kept);
+    if (writable && kept !== value) assign(next, key, kept);
   }
   if (!same) return next;
   // next 的每个键都与 prev 相同；prev 还有别的有效键时仍算改动（键被删除）。
@@ -124,9 +125,10 @@ function shareObject(prev: Plain, next: Plain): Plain {
 }
 
 function shareArray(prev: unknown[], next: unknown[]): unknown[] {
-  const writable = drafts.has(next);
+  // 删掉几段、挪动一场时，修改函数换上来的是一个新列表，里面几千段其实都没变：
+  // 不找回原来的对象，整部剧本就会全部重画、重量，撤销历史也会多存一整份。
+  let out = drafts.has(next) ? next : undefined;
   let same = prev.length === next.length;
-  if (!same && !writable) return next;
   let byId: Map<string, unknown> | undefined;
   for (let i = 0; i < next.length; i++) {
     const item = next[i];
@@ -143,11 +145,8 @@ function shareArray(prev: unknown[], next: unknown[]): unknown[] {
       base = byId.get(id);
     }
     const kept = base === undefined ? item : share(base, item);
-    if (kept !== prev[i]) {
-      same = false;
-      if (!writable) return next;
-    }
-    if (kept !== item) next[i] = kept;
+    if (kept !== prev[i]) same = false;
+    if (kept !== item) (out ??= next.slice())[i] = kept;
   }
-  return same ? prev : next;
+  return same ? prev : out ?? next;
 }
